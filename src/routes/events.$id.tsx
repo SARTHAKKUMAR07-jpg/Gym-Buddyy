@@ -94,34 +94,7 @@ function EventDetails() {
     setJoining(true);
 
     try {
-      try {
-        await joinChallenge(user.uid, event);
-      } catch (dbErr) {
-        console.warn("Firestore join challenge failed, using localStorage fallback:", dbErr);
-        const key = `gymbuddy_challenges_${user.uid}`;
-        const localData = localStorage.getItem(key);
-        let currentChallenges = [];
-        if (localData) {
-          try {
-            currentChallenges = JSON.parse(localData);
-          } catch {}
-        }
-        if (!currentChallenges.some((c: any) => c.eventId === event.id)) {
-          const newChallenge = {
-            id: `local-${event.id}-${Date.now()}`,
-            userId: user.uid,
-            eventId: event.id,
-            title: event.title,
-            progress: 0,
-            startDate: new Date().toISOString().split("T")[0],
-            rewardPoints: event.rewardPoints,
-            status: "Active",
-          };
-          currentChallenges.push(newChallenge);
-          localStorage.setItem(key, JSON.stringify(currentChallenges));
-        }
-      }
-
+      await joinChallenge(user.uid, event);
       toast.success(`Joined ${event.title}! Let's hit it 💪`);
       navigate({ to: "/dashboard" });
     } catch (error) {

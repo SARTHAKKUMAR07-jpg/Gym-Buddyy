@@ -116,6 +116,11 @@ export const userStore = {
       write(KEYS.badges, list);
     }
   },
+  clearAll: () => {
+    if (!isBrowser()) return;
+    Object.values(KEYS).forEach((k) => localStorage.removeItem(k));
+    window.dispatchEvent(new CustomEvent("gb:store", { detail: { key: "all" } }));
+  },
 };
 
 import { useEffect, useState } from "react";

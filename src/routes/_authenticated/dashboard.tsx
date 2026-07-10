@@ -9,6 +9,8 @@ import {
   limit,
   Timestamp,
   onSnapshot,
+  doc,
+  setDoc,
 } from "firebase/firestore";
 import {
   Activity,
@@ -48,16 +50,21 @@ import {
   JoinedEventItem,
   joinEvent,
   markCompletedJoinedEvents,
-  ensureSampleEvents,
-  UserChallenge,
+  initializeUserDashboard,
+  getUserDashboardRef,
   joinChallenge,
   SAMPLE_EVENTS,
+  getUserBuddiesCollection,
+  UserChallenge,
+  ensureSampleEvents,
+  logUserActivity,
 } from "@/lib/firebase";
 import { signOut } from "firebase/auth";
 import { toast } from "sonner";
+import { BuddyConnection } from "@/lib/user-store";
 type AppRole = "user" | "trainer" | "admin";
 
-export const Route = createFileRoute("/_authenticated/dashboard")({
+export const Route = (createFileRoute as any)("/_authenticated/dashboard")({
   head: () => ({
     meta: [
       { title: "My Dashboard — GymBuddy" },
@@ -73,11 +80,6 @@ export const Route = createFileRoute("/_authenticated/dashboard")({
 function Dashboard() {
   useStoreVersion();
   const { user } = Route.useRouteContext();
-  const plans = userStore.getPlans();
-  const bookings = userStore.getBookings();
-  const buddies = userStore.getBuddies();
-  const challenges = userStore.getChallenges();
-  const badges = userStore.getBadges();
 
   const [profile, setProfile] = useState<{
     display_name: string | null;
@@ -99,6 +101,7 @@ function Dashboard() {
   const [activeRole, setActiveRole] = useState<AppRole>("user");
   const [events, setEvents] = useState<EventItem[]>([]);
   const [joinedEvents, setJoinedEvents] = useState<UserChallenge[]>([]);
+  const [buddies, setBuddies] = useState<BuddyConnection[]>([]);
   const [eventLoading, setEventLoading] = useState(true);
   const [eventError, setEventError] = useState<string | null>(null);
   const [joiningEventIds, setJoiningEventIds] = useState<string[]>([]);
@@ -106,155 +109,155 @@ function Dashboard() {
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [draft, setDraft] = useState({ display_name: "", city: "", bio: "" });
+  const [dashboardData, setDashboard] = useState<any>(null);
 
   useEffect(() => {
-    (async () => {
-      const [p, r] = await Promise.all([getProfile(user.id), getUserRoles(user.id)]);
-
-      if (p) {
-        setProfile({
-          display_name: p.display_name ?? null,
-          city: p.city ?? null,
-          bio: p.bio ?? null,
-          avatar_url: p.avatar_url ?? null,
+    const uid = auth.currentUser?.uid ?? user.id;
+    let unsubDashboard = () => {};
+    const init = async () => {
+      try {
+        const [p, r] = await Promise.all([getProfile(uid), getUserRoles(uid)]);
+        // Ensure dashboard document exists for this UID
+        await initializeUserDashboard(uid);
+        const dashboardRef = getUserDashboardRef(uid);
+        unsubDashboard = onSnapshot(dashboardRef, (snap) => {
+          if (snap.exists()) setDashboard(snap.data());
         });
-        setDraft({ display_name: p.display_name ?? "", city: p.city ?? "", bio: p.bio ?? "" });
-      }
 
-      const userRoles = (r ?? []).map((x: { role: AppRole }) => x.role);
-      const expectedRole =
-        user.email === "admin@gymbuddy.com" ? ("admin" as AppRole) : ("user" as AppRole);
-
-      let finalRoles = userRoles;
-      if (!userRoles.includes(expectedRole)) {
-        finalRoles = [...userRoles.filter((role) => role !== expectedRole), expectedRole];
-        // Sync to DB in the background
-        upsertUserRole(user.id, expectedRole).catch((err) => {
-          console.error("Failed to upsert expected role:", err);
-        });
-      }
-
-      if (finalRoles.length === 0) {
-        finalRoles = ["user" as AppRole];
-      }
-      setRoles(finalRoles);
-
-      const isAdmin = finalRoles.includes("admin");
-      if (isAdmin) {
-        setActiveRole("admin");
-      } else {
-        setActiveRole(finalRoles[0]);
-      }
-
-      if (isAdmin) {
-        try {
-          // Total users
-          const usersSnapshot = await getDocs(collection(db, "profiles"));
-          setTotalUsers(usersSnapshot.size);
-        } catch (err) {
-          console.error("Failed to fetch total users:", err);
-        }
-
-        try {
-          // Total log entries
-          const loginSnapshot = await getDocs(collection(db, "activity_logs"));
-          setTotalLogins(loginSnapshot.size);
-        } catch (err) {
-          console.error("Failed to fetch total logins:", err);
-        }
-
-        // Today's window start (local) for ISO and Firestore Timestamp
-        const today = new Date();
-        today.setHours(0, 0, 0, 0);
-        const todayISO = today.toISOString();
-
-        // Active users today: unique UIDs with Login action since today
-        try {
-          const loginTodayQ = query(
-            collection(db, "activity_logs"),
-            where("action", "==", "Login"),
-            where("time", ">=", Timestamp.fromDate(today)),
-          );
-          const loginTodaySnap = await getDocs(loginTodayQ);
-          const unique = new Set<string>();
-          loginTodaySnap.forEach((d) => {
-            const data = d.data();
-            if (data?.uid) unique.add(data.uid);
+        // Profile handling (still use user.id for profile info)
+        if (p) {
+          setProfile({
+            display_name: p.display_name ?? null,
+            city: p.city ?? null,
+            bio: p.bio ?? null,
+            avatar_url: p.avatar_url ?? null,
           });
-          setActiveUsersToday(unique.size);
-        } catch (err) {
-          console.error("Failed to compute active users today:", err);
+          setDraft({ display_name: p.display_name ?? "", city: p.city ?? "", bio: p.bio ?? "" });
         }
 
-        // New users today: profiles with created_at >= todayISO (ISO strings are comparable)
-        try {
-          const newUsersQ = query(collection(db, "profiles"), where("created_at", ">=", todayISO));
-          const newUsersSnap = await getDocs(newUsersQ);
-          setNewUsersToday(newUsersSnap.size);
-        } catch (err) {
-          console.error("Failed to compute new users today:", err);
+        const userRoles = (r ?? []).map((x: { role: AppRole }) => x.role);
+        const expectedRole =
+          user.email === "admin@gymbuddy.com" ? ("admin" as AppRole) : ("user" as AppRole);
+        let finalRoles = userRoles;
+        if (!userRoles.includes(expectedRole)) {
+          finalRoles = [...userRoles.filter((role) => role !== expectedRole), expectedRole];
+          upsertUserRole(uid, expectedRole).catch((err) => {
+            console.error("Failed to upsert expected role:", err);
+          });
         }
+        if (finalRoles.length === 0) finalRoles = ["user" as AppRole];
+        setRoles(finalRoles);
+        const isAdmin = finalRoles.includes("admin");
+        setActiveRole(isAdmin ? "admin" : finalRoles[0]);
 
-        // Recent login activity
-        try {
-          const recentLoginsQ = query(
-            collection(db, "activity_logs"),
-            where("action", "==", "Login"),
-            orderBy("time", "desc"),
-            limit(10),
-          );
-          const recentLoginsSnap = await getDocs(recentLoginsQ);
-          const logArr: Array<{ uid: string; email: string; time: string | null }> = [];
-          recentLoginsSnap.forEach((d) => {
-            const data: any = d.data();
-            const timeField = data?.time;
-            const time =
-              timeField && typeof timeField.toDate === "function"
+        if (isAdmin) {
+          // Admin‑only stats – keep using the original user.id for admin queries
+          try {
+            const usersSnapshot = await getDocs(collection(db, "profiles"));
+            setTotalUsers(usersSnapshot.size);
+          } catch (err) {
+            console.error("Failed to fetch total users:", err);
+          }
+          try {
+            const loginSnapshot = await getDocs(collection(db, "activity_logs"));
+            setTotalLogins(loginSnapshot.size);
+          } catch (err) {
+            console.error("Failed to fetch total logins:", err);
+          }
+          const today = new Date();
+          today.setHours(0, 0, 0, 0);
+          const todayISO = today.toISOString();
+          // Active users today
+          try {
+            const loginTodayQ = query(
+              collection(db, "activity_logs"),
+              where("action", "==", "Login"),
+              where("time", ">=", Timestamp.fromDate(today)),
+            );
+            const loginTodaySnap = await getDocs(loginTodayQ);
+            const unique = new Set<string>();
+            loginTodaySnap.forEach((d) => {
+              const data = d.data();
+              if (data?.uid) unique.add(data.uid);
+            });
+            setActiveUsersToday(unique.size);
+          } catch (err) {
+            console.error("Failed to compute active users today:", err);
+          }
+          // New users today
+          try {
+            const newUsersQ = query(collection(db, "profiles"), where("created_at", ">=", todayISO));
+            const newUsersSnap = await getDocs(newUsersQ);
+            setNewUsersToday(newUsersSnap.size);
+          } catch (err) {
+            console.error("Failed to compute new users today:", err);
+          }
+          // Recent login activity
+          try {
+            const recentLoginsQ = query(
+              collection(db, "activity_logs"),
+              where("action", "==", "Login"),
+              orderBy("time", "desc"),
+              limit(10),
+            );
+            const recentLoginsSnap = await getDocs(recentLoginsQ);
+            const logArr: Array<{ uid: string; email: string; time: string | null }> = [];
+            recentLoginsSnap.forEach((d) => {
+              const data: any = d.data();
+              const timeField = data?.time;
+              const time = timeField && typeof timeField.toDate === "function"
                 ? timeField.toDate().toISOString()
                 : null;
-            logArr.push({ uid: data?.uid || "", email: data?.email || "", time });
-          });
-          setRecentLogins(logArr);
-        } catch (err) {
-          console.error("Failed to load recent logins:", err);
-        }
-
-        // Recent signup activity
-        try {
-          const recentSignupsQ = query(
-            collection(db, "activity_logs"),
-            where("action", "==", "Signup"),
-            orderBy("time", "desc"),
-            limit(10),
-          );
-          const recentSignupsSnap = await getDocs(recentSignupsQ);
-          const signupArr: Array<{ uid: string; email: string; time: string | null }> = [];
-          recentSignupsSnap.forEach((d) => {
-            const data: any = d.data();
-            const timeField = data?.time;
-            const time =
-              timeField && typeof timeField.toDate === "function"
+              logArr.push({ uid: data?.uid || "", email: data?.email || "", time });
+            });
+            setRecentLogins(logArr);
+          } catch (err) {
+            console.error("Failed to load recent logins:", err);
+          }
+          // Recent signup activity
+          try {
+            const recentSignupsQ = query(
+              collection(db, "activity_logs"),
+              where("action", "==", "Signup"),
+              orderBy("time", "desc"),
+              limit(10),
+            );
+            const recentSignupsSnap = await getDocs(recentSignupsQ);
+            const signupArr: Array<{ uid: string; email: string; time: string | null }> = [];
+            recentSignupsSnap.forEach((d) => {
+              const data: any = d.data();
+              const timeField = data?.time;
+              const time = timeField && typeof timeField.toDate === "function"
                 ? timeField.toDate().toISOString()
                 : null;
-            signupArr.push({ uid: data?.uid || "", email: data?.email || "", time });
-          });
-          setRecentSignups(signupArr);
-        } catch (err) {
-          console.error("Failed to load recent signups:", err);
+              signupArr.push({ uid: data?.uid || "", email: data?.email || "", time });
+            });
+            setRecentSignups(signupArr);
+          } catch (err) {
+            console.error("Failed to load recent signups:", err);
+          }
         }
+      } catch (e) {
+        console.error("Dashboard init error:", e);
       }
-    })();
-  }, [user.id, user.email]);
+    };
+    init();
+    return () => {
+      unsubDashboard();
+    };
+  }, [auth.currentUser?.uid, user.id, user.email]);
 
   useEffect(() => {
     let unsubEvents = () => {};
     let unsubJoined = () => {};
+    let unsubBuddies = () => {};
     let canceled = false;
 
     const loadEvents = async () => {
       try {
         setEventError(null);
         setEventLoading(true);
+        const uid = auth.currentUser?.uid ?? user.id;
         await ensureSampleEvents().catch(() => {});
         const eventsRef = collection(db, "events");
         const eventsQuery = query(eventsRef, orderBy("date", "asc"));
@@ -292,8 +295,8 @@ function Dashboard() {
           },
         );
 
-        const joinedRef = collection(db, "userChallenges");
-        const joinedQuery = query(joinedRef, where("userId", "==", user.id));
+        const joinedRef = collection(db, "users", uid, "challenges");
+        const joinedQuery = query(joinedRef);
         unsubJoined = onSnapshot(
           joinedQuery,
           (snapshot) => {
@@ -316,23 +319,20 @@ function Dashboard() {
           },
           (error) => {
             console.error(
-              "Failed to subscribe to user challenges, utilizing localStorage fallback:",
+              "Failed to subscribe to user challenges:",
               error,
             );
             if (!canceled) {
-              const localData = localStorage.getItem(`gymbuddy_challenges_${user.id}`);
-              if (localData) {
-                try {
-                  setJoinedEvents(JSON.parse(localData));
-                } catch {
-                  setJoinedEvents([]);
-                }
-              } else {
-                setJoinedEvents([]);
-              }
+              setJoinedEvents([]);
             }
           },
         );
+
+        const buddiesRef = getUserBuddiesCollection(uid);
+        unsubBuddies = onSnapshot(buddiesRef, (snapshot) => {
+          if (canceled) return;
+          setBuddies(snapshot.docs.map(d => ({ slug: d.id, ...d.data() } as BuddyConnection)));
+        });
       } catch (error) {
         console.error("Failed to initialize event subscription:", error);
         if (!canceled) {
@@ -348,8 +348,9 @@ function Dashboard() {
       canceled = true;
       unsubEvents();
       unsubJoined();
+      unsubBuddies();
     };
-  }, [user.id]);
+  }, [user.id, auth.currentUser?.uid]);
 
   const joinedIds = useMemo(() => new Set(joinedEvents.map((c) => c.eventId)), [joinedEvents]);
 
@@ -364,18 +365,46 @@ function Dashboard() {
     return joinedEvents.reduce((sum, c) => sum + (c.rewardPoints || 0), 0);
   }, [joinedEvents]);
 
-  const stats = useMemo(() => {
-    const totalCheckins = challenges.reduce((sum, c) => sum + c.checkins.length, 0);
-    const workouts = totalCheckins + plans.length * 4 + bookings.length;
-    return {
-      workouts,
-      calories: workouts * 420,
-      streak: challenges[0]?.checkins.length ?? 0,
-      badges: badges.length,
-    };
-  }, [challenges, plans, bookings, badges]);
+  // Dashboard data now comes from Firestore; keep fallback for legacy fields if needed
+  const dashboard = dashboardData || {
+    workoutsLogged: 0,
+    caloriesBurned: 0,
+    activeStreak: 0,
+    badges: [],
+    activePlans: [],
+    buddies: [],
+    performanceLabel: "Track your progress",
+    performanceItems: ["First workout", "7-day streak", "Buddy connected"],
+    streakLabel: "Iron Streak challenge",
+    caloriesLabel: "Estimated · 420 kcal / session",
+    badgeLabel: "Verified milestones",
+    subscription: null,
+    lastPayment: null,
+  };
+
+  const activeSubscription = (dashboard.activePlans?.[0] as any) || dashboard.subscription;
+  const subscriptionTitle = activeSubscription?.name
+    ? `${activeSubscription.name} · ${activeSubscription.price}`
+    : "No active subscription";
+  const subscriptionRenewal = activeSubscription?.renewalDate || "Renews on the 1st";
+  const lastPaymentLabel = dashboard.lastPayment?.amount || "—";
+  const lastPaymentMeta = dashboard.lastPayment
+    ? `${dashboard.lastPayment.method} · ${dashboard.lastPayment.when}`
+    : "No recent payments";
 
   const onSignOut = async () => {
+    const user = auth.currentUser;
+    if (user) {
+      await logUserActivity(
+        user.uid,
+        user.email || "",
+        user.displayName || "Athlete",
+        "User Logged Out",
+        "Session ended",
+        "Success"
+      );
+    }
+    userStore.clearAll();
     await signOut(auth);
     toast.success("Signed out");
     window.location.href = "/";
@@ -397,6 +426,17 @@ function Dashboard() {
         bio: draft.bio,
       }));
       setEditing(false);
+      
+      // Log Profile Update
+      await logUserActivity(
+        user.id,
+        user.email || "",
+        draft.display_name || "Athlete",
+        "Updated Profile",
+        "Personal info changed",
+        "Success"
+      );
+      
       toast.success("Profile updated");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Failed to update profile");
@@ -409,37 +449,7 @@ function Dashboard() {
     if (joiningEventIds.includes(event.id) || joinedLocallyIds.includes(event.id)) return;
     setJoiningEventIds((current) => [...current, event.id]);
     try {
-      try {
-        await joinChallenge(user.id, event);
-      } catch (dbErr) {
-        console.warn(
-          "Firestore join failed (permissions/offline), utilizing localStorage fallback:",
-          dbErr,
-        );
-        const key = `gymbuddy_challenges_${user.id}`;
-        const localData = localStorage.getItem(key);
-        let currentChallenges: any[] = [];
-        if (localData) {
-          try {
-            currentChallenges = JSON.parse(localData);
-          } catch {}
-        }
-        if (!currentChallenges.some((c: any) => c.eventId === event.id)) {
-          const newChallenge = {
-            id: `local-${event.id}-${Date.now()}`,
-            userId: user.id,
-            eventId: event.id,
-            title: event.title,
-            progress: 0,
-            startDate: new Date().toISOString().split("T")[0],
-            rewardPoints: event.rewardPoints,
-            status: "Active",
-          };
-          currentChallenges.push(newChallenge);
-          localStorage.setItem(key, JSON.stringify(currentChallenges));
-          setJoinedEvents(currentChallenges);
-        }
-      }
+      await joinChallenge(user.id, event);
       setJoinedLocallyIds((current) => [...current, event.id]);
       toast.success(`Joined ${event.title}`);
       // Remove from upcoming list after 1.2 seconds so the user sees the "Joined" state transition
@@ -454,7 +464,10 @@ function Dashboard() {
     }
   };
 
-  const displayName = profile?.display_name || user.email?.split("@")[0] || "Athlete";
+  const displayName = profile?.display_name || user?.displayName || user.email?.split("@")[0] || "Athlete";
+  const userEmail = user?.email || "user@gymbuddy.com";
+  const userCity = profile?.city || null;
+  const userBio = profile?.bio || null;
 
   return (
     <PageShell>
@@ -483,8 +496,8 @@ function Dashboard() {
                   </div>
                   <p className="truncate text-sm text-muted-foreground flex items-center gap-2 flex-wrap mt-1">
                     <span>
-                      {user.email}
-                      {profile?.city ? ` · ${profile.city}` : ""}
+                      {userEmail}
+                      {userCity ? ` · ${userCity}` : ""}
                     </span>
                     {totalRewardPoints > 0 && (
                       <>
@@ -567,24 +580,24 @@ function Dashboard() {
           {/* Stats */}
           <div className="dash-stats mt-8">
             <div>
-              <strong>{stats.workouts}</strong>
+              <strong>{dashboard.workoutsLogged}</strong>
               <span>Workouts logged</span>
               <p>Across plans + check-ins</p>
             </div>
             <div>
-              <strong>{stats.calories.toLocaleString("en-IN")}</strong>
+              <strong>{dashboard.caloriesBurned.toLocaleString("en-IN")}</strong>
               <span>Calories burned</span>
-              <p>Estimated · 420 kcal / session</p>
+              <p>{dashboard.caloriesLabel}</p>
             </div>
             <div>
-              <strong>{stats.streak} days</strong>
+              <strong>{dashboard.activeStreak} days</strong>
               <span>Active streak</span>
-              <p>Iron Streak challenge</p>
+              <p>{dashboard.streakLabel}</p>
             </div>
             <div>
-              <strong>{stats.badges}</strong>
+              <strong>{dashboard.badges.length}</strong>
               <span>Badges earned</span>
-              <p>Verified milestones</p>
+              <p>{dashboard.badgeLabel}</p>
             </div>
           </div>
         </Reveal>
@@ -600,13 +613,13 @@ function Dashboard() {
                   <Link to="/workout-plans">Browse plans</Link>
                 </Button>
               </div>
-              {plans.length === 0 ? (
+              {dashboard.activePlans?.length === 0 ? (
                 <p className="mt-4 text-sm text-muted-foreground">
                   No active plans yet. Pick one from the catalog to begin.
                 </p>
               ) : (
                 <ul className="mt-4 grid gap-3">
-                  {plans.map((p) => (
+                  {dashboard.activePlans.map((p: any) => (
                     <li
                       key={p.slug}
                       className="flex items-center justify-between rounded-2xl border border-white/10 bg-background/30 p-4"
@@ -621,76 +634,6 @@ function Dashboard() {
                     </li>
                   ))}
                 </ul>
-              )}
-            </article>
-
-            <article className="rounded-3xl border border-white/10 bg-background/40 p-6 backdrop-blur-2xl shadow-[0_20px_60px_-20px_rgba(0,0,0,0.7)] lg:col-span-2">
-              <h2 className="font-display text-lg font-extrabold tracking-tight">
-                <Zap size={16} className="inline text-primary" /> Upcoming Events
-              </h2>
-              {eventError ? (
-                <p className="mt-4 text-sm text-destructive">{eventError}</p>
-              ) : eventLoading ? (
-                <p className="mt-4 text-sm text-muted-foreground flex items-center gap-2">
-                  <Loader2 className="animate-spin" size={14} /> Loading events...
-                </p>
-              ) : upcomingEvents.length === 0 ? (
-                <p className="mt-4 text-sm text-muted-foreground">
-                  All available events are joined or no events available.
-                </p>
-              ) : (
-                <div className="mt-4 grid gap-4 md:grid-cols-2">
-                  {upcomingEvents.map((event) => (
-                    <Link
-                      key={event.id}
-                      to="/events/$id"
-                      params={{ id: event.id }}
-                      className="group relative overflow-hidden rounded-2xl border border-white/10 bg-background/30 transition-all hover:border-primary/50 hover:shadow-[0_0_30px_rgba(239,68,68,0.3)] block"
-                    >
-                      <div className="aspect-video overflow-hidden bg-background/50">
-                        <img
-                          src={event.image}
-                          alt={event.title}
-                          className="h-full w-full object-cover transition-transform group-hover:scale-105"
-                        />
-                      </div>
-                      <div className="p-4">
-                        <div className="mb-2 flex items-start justify-between gap-2">
-                          <h3 className="line-clamp-2 font-display text-sm font-bold leading-tight group-hover:text-primary transition-colors">
-                            {event.title}
-                          </h3>
-                          <span className="inline-flex shrink-0 items-center rounded-full bg-primary/20 px-2 py-1 text-xs font-semibold text-primary">
-                            +{event.rewardPoints}
-                          </span>
-                        </div>
-                        <p className="mb-3 line-clamp-2 text-xs text-muted-foreground">
-                          {event.description}
-                        </p>
-                        <div className="mb-3 space-y-1 text-xs">
-                          <div className="flex items-center gap-2 text-muted-foreground">
-                            <Calendar size={12} /> {event.date} at {event.time}
-                          </div>
-                          <div className="flex items-center gap-2 text-muted-foreground">
-                            <MapPin size={12} /> {event.location}
-                          </div>
-                          <div className="flex items-center gap-2">
-                            <Gauge size={12} className="text-primary" />
-                            <span className="font-semibold text-primary">
-                              {event.difficulty}
-                            </span>
-                          </div>
-                        </div>
-                        <Button
-                          size="sm"
-                          variant="glass"
-                          className="w-full mt-2 pointer-events-none"
-                        >
-                          <Zap size={14} className="mr-2" /> View Details
-                        </Button>
-                      </div>
-                    </Link>
-                  ))}
-                </div>
               )}
             </article>
 
@@ -803,16 +746,16 @@ function Dashboard() {
                     Active plan
                   </p>
                   <p className="mt-1 font-display text-xl font-extrabold">
-                    Performance · ₹1,499/mo
+                    {subscriptionTitle}
                   </p>
-                  <p className="mt-1 text-xs text-muted-foreground">Renews on the 1st</p>
+                  <p className="mt-1 text-xs text-muted-foreground">{subscriptionRenewal}</p>
                 </div>
                 <div className="rounded-2xl border border-white/10 bg-background/30 p-4">
                   <p className="text-xs uppercase tracking-widest text-muted-foreground">
                     Last payment
                   </p>
-                  <p className="mt-1 font-display text-xl font-extrabold">₹1,499</p>
-                  <p className="mt-1 text-xs text-muted-foreground">UPI · 3 days ago</p>
+                  <p className="mt-1 font-display text-xl font-extrabold">{lastPaymentLabel}</p>
+                  <p className="mt-1 text-xs text-muted-foreground">{lastPaymentMeta}</p>
                 </div>
               </div>
             </article>
@@ -822,10 +765,10 @@ function Dashboard() {
                 <Award size={16} className="inline text-primary" /> Achievements
               </h2>
               <div className="mt-4 flex flex-wrap gap-2">
-                {(badges.length
-                  ? badges
+                {(dashboard.badges?.length
+                  ? dashboard.badges
                   : ["First workout", "7-day streak", "Buddy connected"]
-                ).map((b) => (
+                ).map((b: string) => (
                   <span
                     key={b}
                     className="inline-flex items-center gap-1.5 rounded-full border border-primary/40 bg-primary/10 px-3 py-1 text-xs font-semibold text-foreground"

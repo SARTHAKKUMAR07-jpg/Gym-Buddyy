@@ -10,6 +10,7 @@ import {
   Trophy,
   Users,
 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { PageShell } from "@/components/gymbuddy-shell";
 import { Reveal } from "@/components/reveal";
@@ -107,9 +108,50 @@ const communityStats = [
 ];
 
 function Index() {
+  // Counter component for animated numbers
+  const Counter = ({ target, label }: { target: number; label: string }) => {
+    const [count, setCount] = useState(0);
+    const ref = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+      const node = ref.current;
+      if (!node) return;
+      const observer = new IntersectionObserver(
+        (entries) => {
+          entries.forEach((entry) => {
+            if (entry.isIntersecting) {
+              let startTime: number | null = null;
+              const duration = 2000;
+              const step = (timestamp: number) => {
+                if (!startTime) startTime = timestamp;
+                const progress = Math.min((timestamp - startTime) / duration, 1);
+                const value = Math.floor(progress * target);
+                setCount(value);
+                if (progress < 1) {
+                  requestAnimationFrame(step);
+                }
+              };
+              requestAnimationFrame(step);
+              observer.unobserve(node);
+            }
+          });
+        },
+        { threshold: 0.5 }
+      );
+      observer.observe(node);
+      return () => observer.disconnect();
+    }, [target]);
+    return (
+      <div className="counter" ref={ref}>
+        <strong>{count >= target ? `${target}+` : `${count}+`}</strong>
+        <span>{label}</span>
+      </div>
+    );
+  };
+
   return (
     <PageShell>
-      <section className="hero-premium">
+      <section className="hero-premium hero-fade">
+        <div className="hero-glow" />
         <img
           src={heroImage}
           alt="Two athletes training with battle ropes in a luxury gym"
@@ -129,26 +171,17 @@ function Index() {
               Connect with driven athletes from Delhi to Bengaluru who match your intensity—and
               transform every workout into a breakthrough.
             </p>
-            <div className="flex flex-wrap items-center gap-6">
+            <div className="flex flex-wrap items-center gap-6 hero-cta">
               <Button variant="neon" size="lg" asChild>
                 <Link to="/find-buddy">
                   Find a buddy <ArrowRight />
                 </Link>
               </Button>
-              <span className="proof-line">
-                <b>22,400+</b> active athletes across India
-              </span>
-            </div>
-          </div>
-          <div className="hero-proof glass-card">
-            <div>
-              <strong>87%</strong>
-              <span>Consistency increase</span>
-            </div>
-            <i aria-hidden="true" />
-            <div>
-              <b>+5.1K</b>
-              <span>Matches this month</span>
+              <Button variant="neon" size="lg" asChild>
+                <Link to="/community-challenges">
+                  Join Challenge <ArrowRight />
+                </Link>
+              </Button>
             </div>
           </div>
         </div>
@@ -205,8 +238,8 @@ function Index() {
           </div>
           <Button variant="glass" size="lg" asChild>
             <Link to="/trainers">
-              Full roster <ArrowRight />
-            </Link>
+                Full roster <ArrowRight />
+              </Link>
           </Button>
         </div>
         <div className="mt-14 grid gap-7 md:grid-cols-2 xl:grid-cols-3">
@@ -286,8 +319,6 @@ function Index() {
           <div className="community-content">
             <p className="eyebrow">The work is better together</p>
             <h2>
-              22,400 athletes.
-              <br />
               <span>One standard.</span>
             </h2>
             <p>
