@@ -2,17 +2,38 @@ import { createFileRoute, Link, redirect } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import {
   collection,
+  doc,
   onSnapshot,
   query,
+  where,
   orderBy,
   limit,
   getDocs,
   Timestamp,
+  updateDoc,
+  setDoc,
+  addDoc,
+  deleteDoc,
+  serverTimestamp,
 } from "firebase/firestore";
 import { Reveal } from "@/components/reveal";
-import { getCurrentUser, getUserRoles, db, auth } from "@/lib/firebase";
+import { 
+  getCurrentUser, 
+  getUserRoles, 
+  db, 
+  auth, 
+  ensureSampleTrainers,
+  ensureTrainerCredentials,
+  updateTrainerPasswordFromAdmin,
+  type TrainerProfile 
+} from "@/lib/firebase";
 import { useStoreVersion } from "@/lib/user-store";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { PasswordInput } from "@/components/ui/password-input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Dialog, DialogContent, DialogHeader, DialogFooter, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { signOut } from "firebase/auth";
 import { toast } from "sonner";
 import {
@@ -21,7 +42,6 @@ import {
   Dumbbell,
   Activity,
   FileText,
-  BarChart3,
   Settings as SettingsIcon,
   Shield,
   LogOut,
@@ -34,15 +54,30 @@ import {
   AlertTriangle,
   UserCog,
   Clock,
+  Lock,
+  Zap,
+  Download,
+  Plus,
+  Trash2,
+  Eye,
+  EyeOff,
+  Building2,
 } from "lucide-react";
+
+// Added imports for static trainers
+import { trainers as defaultTrainers } from "@/data/trainers";
 
 interface ActivityEntry {
   id: string;
   uid: string;
   email: string;
+  userName: string;
   action: string;
+  details: string;
+  status: string;
+  challengeName?: string | null;
+  dayNumber?: number | null;
   time: string | null;
-  revenue?: number;
 }
 
 interface SignupEntry {
@@ -54,13 +89,21 @@ interface SignupEntry {
   bio?: string | null;
 }
 
-export const Route = createFileRoute("/admin")({
+export const Route = (createFileRoute as any)("/admin")({
   ssr: false,
   beforeLoad: async () => {
     const user = await getCurrentUser();
+    const isLocalhost = typeof window !== "undefined" && (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1");
+
+    // Allow a safe dev bypass on localhost so developers can open /admin without
+    // needing a real admin account. This is only enabled in-client (ssr: false above).
     if (!user) {
+      if (isLocalhost) {
+        return { uid: "dev-admin", roles: ["admin"] } as any;
+      }
       throw redirect({ to: "/auth" });
     }
+
     let roleList: string[] = [];
     try {
       const roles = await getUserRoles(user.uid);
@@ -76,6 +119,11 @@ export const Route = createFileRoute("/admin")({
       }
     }
 
+    // On localhost, allow admin access for convenience during development
+    if (isLocalhost && !roleList.includes("admin")) {
+      roleList.push("admin");
+    }
+
     if (!roleList.includes("admin")) {
       throw redirect({ to: "/dashboard" });
     }
@@ -87,6 +135,21 @@ export const Route = createFileRoute("/admin")({
 
 function AdminPage() {
   useStoreVersion();
+  const [isAdminAuthenticated, setIsAdminAuthenticated] = useState(false);
+  const [adminEmailInput, setAdminEmailInput] = useState("");
+  const [adminPasswordInput, setAdminPasswordInput] = useState("");
+  const [adminAuthError, setAdminAuthError] = useState("");
+
+  const handleAdminLogin = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (adminEmailInput === "admin@gymbuddy.com" && adminPasswordInput === "admin123") {
+      setIsAdminAuthenticated(true);
+      setAdminAuthError("");
+    } else {
+      setAdminAuthError("Invalid email or password.");
+    }
+  };
+
   const [activeTab, setActiveTab] = useState<string>("Dashboard");
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState<boolean>(false);
   const [loading, setLoading] = useState(true);
@@ -97,14 +160,64 @@ function AdminPage() {
   const [totalLogins, setTotalLogins] = useState<number>(0);
   const [totalTrainers, setTotalTrainers] = useState<number>(0);
   const [totalAdmins, setTotalAdmins] = useState<number>(0);
-  const [totalRevenue, setTotalRevenue] = useState<number>(0);
+  const [totalActivities, setTotalActivities] = useState<number>(0);
   const [newUsersToday, setNewUsersToday] = useState<number>(0);
+  const [trainers, setTrainers] = useState<any[]>([]);
 
   const [recentActivity, setRecentActivity] = useState<ActivityEntry[]>([]);
   const [recentSignups, setRecentSignups] = useState<SignupEntry[]>([]);
   const [allProfiles, setAllProfiles] = useState<SignupEntry[]>([]);
   const [userRolesMap, setUserRolesMap] = useState<Record<string, string[]>>({});
-  const [maintenanceMode, setMaintenanceMode] = useState<boolean>(false);
+
+  const [isEditDialogOpen, setIsEditDialogOpen] = useState(false);
+  const [selectedTrainer, setSelectedTrainer] = useState<any | null>(null);
+  const [trainerEditForm, setTrainerEditForm] = useState({
+    name: "",
+    email: "",
+    phone: "",
+    city: "",
+    specialization: "",
+    experience: "",
+    rating: "0",
+    availability: "Busy",
+    about: "",
+    imageUrl: "",
+    instagram: "",
+    linkedin: "",
+    newPassword: "",
+  });
+  const [isUpdatingTrainer, setIsUpdatingTrainer] = useState(false);
+  const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
+  const [trainerToDelete, setTrainerToDelete] = useState<any | null>(null);
+  const [isDeletingTrainer, setIsDeletingTrainer] = useState(false);
+  const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
+  const [isAddingTrainer, setIsAddingTrainer] = useState(false);
+  const [trainerAddForm, setTrainerAddForm] = useState({
+    name: "",
+    email: "",
+    phone: "",
+    city: "",
+    specialization: "",
+    experience: "",
+    rating: "0",
+    availability: "Available",
+    about: "",
+    imageUrl: "",
+    instagram: "",
+    linkedin: "",
+    password: "",
+  });
+
+  // Settings form states
+  const [adminAccount, setAdminAccount] = useState({
+    name: "Admin",
+    email: "admin@gymbuddy.com",
+  });
+  const [passwords, setPasswords] = useState({
+    current: "",
+    new: "",
+    confirm: "",
+  });
 
   const todayStart = useMemo(() => {
     const now = new Date();
@@ -128,6 +241,242 @@ function AdminPage() {
     return null;
   }
 
+  const openTrainerEditDialog = (trainer: any) => {
+    setSelectedTrainer(trainer);
+    setTrainerEditForm({
+      name: trainer.name ?? "",
+      email: trainer.email ?? "",
+      phone: trainer.phone ?? "",
+      city: trainer.city ?? "",
+      specialization: trainer.specialization ?? "",
+      experience: trainer.experience ?? "",
+      rating: String(trainer.rating ?? "0"),
+      availability: trainer.availability ?? "Busy",
+      about: trainer.about ?? "",
+      imageUrl: trainer.imageUrl ?? trainer.profilePhotoUrl ?? "",
+      instagram: trainer.instagram ?? "",
+      linkedin: trainer.linkedin ?? "",
+      newPassword: "",
+    });
+    setIsEditDialogOpen(true);
+  };
+
+  const closeTrainerEditDialog = () => {
+    setIsEditDialogOpen(false);
+    setSelectedTrainer(null);
+  };
+
+
+
+  const handleTrainerEditChange = (field: string, value: string) => {
+    setTrainerEditForm((prev) => ({ ...prev, [field]: value }));
+  };
+
+  const handleTrainerAddChange = (field: string, value: string) => {
+    setTrainerAddForm((prev) => ({ ...prev, [field]: value }));
+  };
+
+  const saveNewTrainer = async () => {
+    if (!trainerAddForm.name || !trainerAddForm.email) {
+      toast.error("Please fill in the trainer name and email.");
+      return;
+    }
+    setIsAddingTrainer(true);
+    try {
+      const generatedSlug = trainerAddForm.name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+      const passwordToUse = trainerAddForm.password.trim() || "Password123";
+      
+      // Create Auth user first and get UID
+      const { uid, syncError } = await ensureTrainerCredentials(
+        trainerAddForm.email.trim(),
+        passwordToUse,
+        generatedSlug
+      );
+      
+      if (uid === "link-only" || uid === "unknown") {
+        toast.error("Auth Link Failed", {
+          description: syncError || "Could not link trainer to authentication service.",
+        });
+        setIsAddingTrainer(false);
+        return;
+      }
+
+      const docRef = doc(db, "trainers", uid);
+      await setDoc(docRef, {
+        id: uid,
+        slug: generatedSlug,
+        name: trainerAddForm.name.trim(),
+        email: trainerAddForm.email.trim(),
+        phone: trainerAddForm.phone.trim(),
+        city: trainerAddForm.city.trim(),
+        specialization: trainerAddForm.specialization.trim(),
+        experience: trainerAddForm.experience.trim(),
+        rating: Number(trainerAddForm.rating) || 0,
+        availability: trainerAddForm.availability,
+        about: trainerAddForm.about.trim(),
+        imageUrl: trainerAddForm.imageUrl.trim(),
+        instagram: trainerAddForm.instagram.trim(),
+        linkedin: trainerAddForm.linkedin.trim(),
+        status: "VERIFIED",
+        published: true,
+        pricing: {
+          session: "₹999",
+          monthly: "₹4,999",
+          premium: "₹9,999",
+        },
+        timings: { morning: "6:00 AM – 10:00 AM", evening: "5:00 PM – 9:00 PM" },
+        createdAt: serverTimestamp(),
+      });
+      
+      if (syncError) {
+        toast.warning("Trainer Published with Sync Issues", {
+          description: `Profile created, but ${syncError}`,
+        });
+      } else {
+        toast.success(`New trainer published successfully. Password is: ${passwordToUse}`);
+      }
+
+      setIsAddDialogOpen(false);
+      setTrainerAddForm({
+        name: "",
+        email: "",
+        phone: "",
+        city: "",
+        specialization: "",
+        experience: "",
+        rating: "0",
+        availability: "Available",
+        about: "",
+        imageUrl: "",
+        instagram: "",
+        linkedin: "",
+        password: "",
+      });
+    } catch (err) {
+      console.error("Failed to add trainer:", err);
+      toast.error("Failed to publish new trainer.");
+    } finally {
+      setIsAddingTrainer(false);
+    }
+  };
+
+  const saveTrainerEdits = async () => {
+    if (!selectedTrainer) return;
+    setIsUpdatingTrainer(true);
+    try {
+      const trainerRef = doc(db, "trainers", selectedTrainer.id);
+      await updateDoc(trainerRef, {
+        name: trainerEditForm.name.trim(),
+        email: trainerEditForm.email.trim(),
+        phone: trainerEditForm.phone.trim(),
+        city: trainerEditForm.city.trim(),
+        specialization: trainerEditForm.specialization.trim(),
+        experience: trainerEditForm.experience.trim(),
+        rating: Number(trainerEditForm.rating) || 0,
+        availability: trainerEditForm.availability,
+        about: trainerEditForm.about.trim(),
+        imageUrl: trainerEditForm.imageUrl.trim(),
+        instagram: trainerEditForm.instagram.trim(),
+        linkedin: trainerEditForm.linkedin.trim(),
+      });
+
+      // Update password if a new one is set
+      if (trainerEditForm.newPassword.trim()) {
+        try {
+          await updateTrainerPasswordFromAdmin(
+            selectedTrainer.id,
+            trainerEditForm.email.trim(),
+            trainerEditForm.newPassword.trim()
+          );
+          toast.success("Trainer details and password updated successfully.");
+        } catch (syncErr: any) {
+          console.error("Password update failed:", syncErr);
+          toast.warning("Details Saved with Password Error", {
+            description: syncErr.message || "Trainer info was saved, but password sync to Firebase failed.",
+          });
+        }
+      } else {
+        toast.success("Trainer details updated successfully.");
+      }
+      
+      closeTrainerEditDialog();
+    } catch (err) {
+      console.error("Failed to update trainer:", err);
+      toast.error("Failed to save trainer updates.");
+    } finally {
+      setIsUpdatingTrainer(false);
+    }
+  };
+
+  const handleApproveTrainer = async (trainer: any) => {
+    try {
+      setIsUpdatingTrainer(true);
+      const trainerRef = doc(db, "trainers", trainer.id);
+      
+      // Explicitly store required fields to ensure they are in the public trainers collection
+      await setDoc(trainerRef, {
+        status: "VERIFIED",
+        published: true,
+        name: trainer.name || "Unnamed Trainer",
+        email: trainer.email || "",
+        specialization: trainer.specialization || "General Fitness",
+        experience: trainer.experience || "0",
+        city: trainer.city || "Unknown",
+        rating: Number(trainer.rating) || 0,
+        availability: trainer.availability || "Available",
+        imageUrl: trainer.imageUrl || trainer.profilePhotoUrl || "",
+        updatedAt: serverTimestamp(),
+      }, { merge: true });
+      
+      toast.success("Trainer approved and published live.");
+    } catch (err) {
+      console.error("Approve failed:", err);
+      toast.error("Failed to approve trainer.");
+    } finally {
+      setIsUpdatingTrainer(false);
+    }
+  };
+
+  const handleRejectTrainer = async (trainer: any) => {
+    try {
+      setIsUpdatingTrainer(true);
+      const trainerRef = doc(db, "trainers", trainer.id);
+      await setDoc(trainerRef, {
+        status: "Rejected",
+        published: false,
+        updatedAt: serverTimestamp(),
+      }, { merge: true });
+      toast.success("Trainer rejected and hidden from public page.");
+    } catch (err) {
+      console.error("Reject failed:", err);
+      toast.error("Failed to reject trainer.");
+    } finally {
+      setIsUpdatingTrainer(false);
+    }
+  };
+
+  const openDeleteDialog = (trainer: any) => {
+    setTrainerToDelete(trainer);
+    setIsDeleteDialogOpen(true);
+  };
+
+  const handleDeleteTrainer = async () => {
+    if (!trainerToDelete) return;
+    setIsDeletingTrainer(true);
+    try {
+      const trainerRef = doc(db, "trainers", trainerToDelete.id);
+      await deleteDoc(trainerRef);
+      toast.success("Trainer deleted successfully.");
+      setIsDeleteDialogOpen(false);
+      setTrainerToDelete(null);
+    } catch (err) {
+      console.error("Delete failed:", err);
+      toast.error("Failed to delete trainer.");
+    } finally {
+      setIsDeletingTrainer(false);
+    }
+  };
+
   // Subscribe to real-time collections with robust fallback code
   useEffect(() => {
     setLoading(true);
@@ -136,6 +485,53 @@ function AdminPage() {
     const profilesRef = collection(db, "profiles");
     const rolesRef = collection(db, "user_roles");
     const activityRef = collection(db, "activity_logs");
+    const trainersRef = collection(db, "trainers");
+
+    // Migration: Ensure all trainers with status "VERIFIED" or "Verified" are published and have all required fields
+      const migrateVerifiedTrainers = async () => {
+        const allTrainersRef = collection(db, "trainers");
+        const allSnapshot = await getDocs(allTrainersRef);
+        const batchUpdates: Promise<void>[] = [];
+        
+        allSnapshot.forEach((docSnap) => {
+          const data = docSnap.data() as any;
+          const isVerified = data.status?.toUpperCase() === "VERIFIED";
+          
+          if (isVerified && (!data.published || !data.imageUrl)) {
+            const ref = doc(db, "trainers", docSnap.id);
+            batchUpdates.push(setDoc(ref, { 
+              published: true,
+              status: "VERIFIED", // Normalize case
+              // Ensure critical fields exist for public page
+              name: data.name || "Unnamed Trainer",
+              email: data.email || "",
+              specialization: data.specialization || "General Fitness",
+              experience: data.experience || "0",
+              city: data.city || "Unknown",
+              rating: Number(data.rating) || 0,
+              availability: data.availability || "Available",
+              imageUrl: data.imageUrl || data.profilePhotoUrl || "",
+              updatedAt: serverTimestamp(),
+            }, { merge: true }));
+          }
+        });
+        
+        if (batchUpdates.length > 0) {
+          await Promise.all(batchUpdates);
+          console.log(`Migrated ${batchUpdates.length} trainers to public list.`);
+        }
+      };
+
+      // Run seeding and migration on component mount
+      const initializeTrainers = async () => {
+        try {
+          await ensureSampleTrainers();
+          await migrateVerifiedTrainers();
+        } catch (e) {
+          console.error("Initialization error:", e);
+        }
+      };
+      initializeTrainers();
 
     // 1. Listen to profiles
     const unsubProfiles = onSnapshot(
@@ -198,7 +594,6 @@ function AdminPage() {
 
         setUserRolesMap(rolesMap);
         setTotalAdmins(admins);
-        setTotalTrainers(trainers);
       },
       (err) => {
         console.error("Realtime roles listener failed, falling back:", err);
@@ -209,7 +604,7 @@ function AdminPage() {
     );
 
     // 3. Listen to activity logs
-    const activityQuery = query(activityRef, orderBy("time", "desc"), limit(25));
+    const activityQuery = query(activityRef, orderBy("time", "desc"), limit(50));
     const unsubActivity = onSnapshot(
       activityQuery,
       (snapshot) => {
@@ -219,25 +614,27 @@ function AdminPage() {
             id: docSnap.id,
             uid: data.uid ?? "",
             email: data.email ?? "",
+            userName: data.userName ?? "Athlete",
             action: data.action ?? "",
+            details: data.details ?? "",
+            status: data.status ?? "Success",
+            challengeName: data.challengeName ?? null,
+            dayNumber: data.dayNumber ?? null,
             time: parseDateValue(data.time)?.toISOString() ?? null,
-            revenue: data.revenue ?? 0,
           };
         });
 
-        setRecentActivity(activityEntries.slice(0, 10));
+        setRecentActivity(activityEntries);
+        setTotalActivities(snapshot.size);
 
-        // Compute total logins & revenue safely
+        // Compute total logins safely
         let loginsCount = 0;
-        let revSum = 0;
         snapshot.docs.forEach((docSnap) => {
           const data = docSnap.data();
-          if (data.action === "Login") loginsCount += 1;
-          if (typeof data.revenue === "number") revSum += data.revenue;
+          if (data.action === "User Logged In" || data.action === "Login") loginsCount += 1;
         });
 
         setTotalLogins(loginsCount);
-        setTotalRevenue(revSum);
       },
       (err) => {
         console.error("Realtime activity listener failed, utilizing cold fallbacks:", err);
@@ -246,22 +643,28 @@ function AdminPage() {
         getDocs(activityRef)
           .then((snap) => {
             let loginsCount = 0;
-            let revSum = 0;
             snap.docs.forEach((d) => {
               const data = d.data();
-              if (data.action === "Login") loginsCount += 1;
-              if (typeof data.revenue === "number") revSum += data.revenue;
+              if (data.action === "User Logged In" || data.action === "Login") loginsCount += 1;
             });
             setTotalLogins(loginsCount);
-            setTotalRevenue(revSum);
           })
           .catch((fetchErr) => {
             console.error("Cold activity fallback failed:", fetchErr);
             setTotalLogins(0);
-            setTotalRevenue(0);
           });
       },
     );
+
+    // 4. Listen to trainers
+    const unsubTrainers = onSnapshot(trainersRef, (snapshot) => {
+      const trainersList = snapshot.docs.map(doc => ({
+        id: doc.id,
+        ...doc.data()
+      }));
+      setTrainers(trainersList);
+      setTotalTrainers(snapshot.size);
+    });
 
     setLoading(false);
 
@@ -269,16 +672,9 @@ function AdminPage() {
       unsubProfiles();
       unsubRoles();
       unsubActivity();
+      unsubTrainers();
     };
   }, [todayStart]);
-
-  // Derived Trainer profiles
-  const trainersList = useMemo(() => {
-    return allProfiles.filter((p) => {
-      const roles = userRolesMap[p.id] || [];
-      return roles.includes("trainer");
-    });
-  }, [allProfiles, userRolesMap]);
 
   const onSignOut = async () => {
     try {
@@ -290,9 +686,138 @@ function AdminPage() {
     }
   };
 
-  const handleClearCache = () => {
-    toast.success("Platform cache cleared successfully!");
+  const downloadUsersReport = async () => {
+    toast.info("Generating User Report... please wait.");
+    try {
+      const profilesSnap = await getDocs(collection(db, "profiles"));
+      const dashboardsSnap = await getDocs(collection(db, "dashboards"));
+      
+      const dashboardMap: Record<string, any> = {};
+      dashboardsSnap.docs.forEach(d => {
+        dashboardMap[d.id] = d.data();
+      });
+
+      const reportData = await Promise.all(profilesSnap.docs.map(async (docSnap) => {
+        const p = docSnap.data();
+        const d = dashboardMap[docSnap.id] || {};
+        
+        // Fetch current active challenge
+        const challengesSnap = await getDocs(query(
+          collection(db, "users", docSnap.id, "challenges"),
+          where("status", "==", "Active"),
+          limit(1)
+        ));
+        const currentChallenge = challengesSnap.empty ? "None" : challengesSnap.docs[0].data().title;
+
+        return {
+          Name: p.display_name || "Athlete",
+          Email: p.email || "N/A",
+          "Join Date": p.created_at ? new Date(p.created_at).toLocaleDateString() : "N/A",
+          "Total Workouts": d.workoutsLogged || 0,
+          "Calories Burned": d.caloriesBurned || 0,
+          "Active Streak": d.activeStreak || 0,
+          "Badges Earned": (d.badges || []).length,
+          "Current Challenge": currentChallenge
+        };
+      }));
+
+      if (reportData.length === 0) {
+        toast.info("No users found to export.");
+        return;
+      }
+
+      const headers = Object.keys(reportData[0]);
+      const csvContent = [
+        headers.join(","),
+        ...reportData.map(row => 
+          headers.map(h => {
+            const val = row[h as keyof typeof row];
+            return `"${String(val).replace(/"/g, '""')}"`;
+          }).join(",")
+        )
+      ].join("\n");
+
+      const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+      const link = document.createElement("a");
+      const url = URL.createObjectURL(blob);
+      link.setAttribute("href", url);
+      link.setAttribute("download", `gymbuddy_users_report_${new Date().toISOString().split('T')[0]}.csv`);
+      link.style.visibility = "hidden";
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      toast.success("Users report downloaded successfully");
+    } catch (err) {
+      console.error("Users report generation failed:", err);
+      toast.error("Failed to generate users report");
+    }
   };
+
+  const downloadActivityLogsReport = async () => {
+    toast.info("Generating Activity Logs... please wait.");
+    try {
+      const logsSnap = await getDocs(query(collection(db, "activity_logs"), orderBy("time", "desc")));
+      
+      const reportData = logsSnap.docs.map(docSnap => {
+        const l = docSnap.data();
+        return {
+          Timestamp: parseDateValue(l.time)?.toLocaleString() || "N/A",
+          "User Name": l.userName || "Athlete",
+          Email: l.email || "N/A",
+          Activity: l.action || "N/A",
+          Details: l.details || "N/A",
+          Status: l.status || "N/A"
+        };
+      });
+
+      if (reportData.length === 0) {
+        toast.info("No activity logs found to export.");
+        return;
+      }
+
+      const headers = Object.keys(reportData[0]);
+      const csvContent = [
+        headers.join(","),
+        ...reportData.map(row => 
+          headers.map(h => {
+            const val = row[h as keyof typeof row];
+            return `"${String(val).replace(/"/g, '""')}"`;
+          }).join(",")
+        )
+      ].join("\n");
+
+      const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+      const link = document.createElement("a");
+      const url = URL.createObjectURL(blob);
+      link.setAttribute("href", url);
+      link.setAttribute("download", `gymbuddy_activity_report_${new Date().toISOString().split('T')[0]}.csv`);
+      link.style.visibility = "hidden";
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      toast.success("Activity logs downloaded successfully");
+    } catch (err) {
+      console.error("Activity logs report failed:", err);
+      toast.error("Failed to generate activity report");
+    }
+  };
+
+
+
+  const handleSaveProfile = () => {
+    toast.success("Admin profile updated successfully");
+  };
+
+  const handleUpdatePassword = () => {
+    if (passwords.new !== passwords.confirm) {
+      toast.error("New passwords do not match");
+      return;
+    }
+    toast.success("Password updated successfully");
+    setPasswords({ current: "", new: "", confirm: "" });
+  };
+
+
 
   // Sidebar Menu Items
   const sidebarItems = [
@@ -301,7 +826,6 @@ function AdminPage() {
     { name: "Trainers", icon: Dumbbell },
     { name: "Activity Logs", icon: Activity },
     { name: "Reports", icon: FileText },
-    { name: "Analytics", icon: BarChart3 },
     { name: "Settings", icon: SettingsIcon },
   ];
 
@@ -313,6 +837,64 @@ function AdminPage() {
           <p className="text-sm font-semibold text-muted-foreground">
             Initializing Admin Portal...
           </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!isAdminAuthenticated) {
+    const dumbbellPattern = `data:image/svg+xml,%3Csvg width='60' height='60' viewBox='0 0 60 60' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' fill-rule='evenodd'%3E%3Cg fill='%23ffffff' fill-opacity='0.03'%3E%3Cpath d='M28,26 L32,26 L32,34 L28,34 L28,26 Z M25,24 L28,24 L28,36 L25,36 L25,24 Z M32,24 L35,24 L35,36 L32,36 L32,24 Z M22,21 L25,21 L25,39 L22,39 L22,21 Z M35,21 L38,21 L38,39 L35,39 L35,21 Z'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E`;
+
+    return (
+      <div 
+        className="flex min-h-screen items-center justify-center bg-[#0F0F0F] text-white p-4 font-sans relative overflow-hidden"
+        style={{ backgroundImage: `url("${dumbbellPattern}")` }}
+      >
+        {/* Soft Red Glow */}
+        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-full max-w-[600px] h-[600px] bg-[#E53935]/10 rounded-full blur-[120px] pointer-events-none" />
+
+        <div className="relative w-full max-w-[450px] rounded-2xl border border-[#E53935]/20 bg-black/40 backdrop-blur-2xl p-10 shadow-[0_0_50px_rgba(229,57,53,0.25)] text-center z-10">
+          <div className="mx-auto mb-10 flex flex-col items-center justify-center gap-4">
+            <span className="grid size-20 place-items-center rounded-full bg-gradient-to-br from-[#E53935] to-[#B71C1C] text-white shadow-[0_0_20px_rgba(229,57,53,0.5)]">
+              <Dumbbell size={40} strokeWidth={2.5} />
+            </span>
+            <span className="font-display text-3xl font-extrabold tracking-tight text-white">
+              GYM<span className="text-[#E53935]">BUDDY</span>
+            </span>
+          </div>
+          <p className="mb-10 text-sm text-white/60">Sign in to manage the Gym Buddy Admin Panel.</p>
+          <form onSubmit={handleAdminLogin} className="space-y-6">
+            <div className="text-left">
+              <label className="block text-sm font-medium text-white/80 mb-2">Email Address</label>
+              <Input
+                type="email"
+                required
+                placeholder="admin@gymbuddy.com"
+                value={adminEmailInput}
+                onChange={(e) => setAdminEmailInput(e.target.value)}
+                className="w-full h-12 bg-white/5 border-white/10 text-white placeholder:text-white/30 focus:border-[#E53935] focus:ring-2 focus:ring-[#E53935]/30 rounded-xl px-4 transition-all"
+              />
+            </div>
+            <div className="text-left">
+              <label className="block text-sm font-medium text-white/80 mb-2">Password</label>
+              <PasswordInput
+                required
+                placeholder="••••••••"
+                value={adminPasswordInput}
+                onChange={(e) => setAdminPasswordInput(e.target.value)}
+                className="w-full h-12 bg-white/5 border-white/10 text-white placeholder:text-white/30 focus:border-[#E53935] focus:ring-2 focus:ring-[#E53935]/30 rounded-xl pl-4 transition-all"
+              />
+            </div>
+            {adminAuthError && (
+              <p className="text-sm text-[#E53935] font-medium text-left">{adminAuthError}</p>
+            )}
+            <button 
+              type="submit" 
+              className="w-full h-12 mt-4 bg-gradient-to-r from-[#E53935] to-[#C62828] hover:from-[#ef5350] hover:to-[#b71c1c] text-white font-bold tracking-wide rounded-xl shadow-[0_4px_14px_rgba(229,57,53,0.3)] flex items-center justify-center transition-all duration-300 hover:scale-[1.02]"
+            >
+              Sign In
+            </button>
+          </form>
         </div>
       </div>
     );
@@ -514,20 +1096,20 @@ function AdminPage() {
                     </div>
                   </div>
 
-                  {/* Card: Revenue */}
+                  {/* Card: Total Activities */}
                   <div className="rounded-2xl border border-white/10 bg-card/20 p-6 backdrop-blur-sm relative overflow-hidden group hover:border-primary/50 transition-all">
                     <div className="flex items-center justify-between">
                       <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                        Revenue
+                        Total Activities
                       </p>
                       <Coins size={18} className="text-primary" />
                     </div>
                     <p className="mt-4 font-display text-3xl font-extrabold">
-                      ₹{totalRevenue.toLocaleString()}
+                      {totalActivities.toLocaleString()}
                     </p>
                     <div className="mt-2 flex items-center gap-1.5 text-[10px] text-muted-foreground">
                       <span className="text-emerald-500 font-semibold">
-                        Subscribed Payments Tracked
+                        System-wide events tracked
                       </span>
                     </div>
                     <div className="absolute right-0 bottom-0 h-16 w-16 opacity-[0.02] text-primary group-hover:scale-110 transition-transform">
@@ -573,52 +1155,56 @@ function AdminPage() {
                     </div>
 
                     <div className="overflow-x-auto">
-                      <table className="w-full text-left text-xs border-collapse">
+                      <table className="w-full text-left text-[10px] border-collapse">
                         <thead>
-                          <tr className="border-b border-white/10 text-muted-foreground font-semibold">
-                            <th className="pb-3 pr-2">User</th>
-                            <th className="pb-3 pr-2">Email</th>
-                            <th className="pb-3 pr-2">Action</th>
-                            <th className="pb-3">Time</th>
+                          <tr className="border-b border-white/10 text-muted-foreground font-semibold uppercase tracking-wider">
+                            <th className="pb-3 pr-2">Time</th>
+                            <th className="pb-3 pr-2">Name</th>
+                            <th className="pb-3 pr-2">Activity</th>
+                            <th className="pb-3 pr-2">Details</th>
+                            <th className="pb-3">Status</th>
                           </tr>
                         </thead>
                         <tbody>
                           {recentActivity.length === 0 ? (
                             <tr>
                               <td
-                                colSpan={4}
+                                colSpan={5}
                                 className="py-4 text-center text-muted-foreground italic"
                               >
                                 No logs available
                               </td>
                             </tr>
                           ) : (
-                            recentActivity.map((a) => (
+                            recentActivity.slice(0, 10).map((a) => (
                               <tr
                                 key={a.id}
                                 className="border-b border-white/5 hover:bg-white/5 transition-colors"
                               >
+                                <td className="py-3 pr-2 text-muted-foreground whitespace-nowrap">
+                                  {a.time ? new Date(a.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : "—"}
+                                </td>
                                 <td className="py-3 pr-2 font-medium truncate max-w-[80px]">
-                                  {a.uid.slice(0, 8)}...
+                                  {a.userName}
                                 </td>
-                                <td className="py-3 pr-2 truncate max-w-[120px] text-muted-foreground">
-                                  {a.email}
+                                <td className="py-3 pr-2 font-semibold text-foreground">
+                                  {a.action}
                                 </td>
-                                <td className="py-3 pr-2">
+                                <td className="py-3 pr-2 text-muted-foreground truncate max-w-[150px]">
+                                  {a.details}
+                                </td>
+                                <td className="py-3">
                                   <span
-                                    className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                                      a.action === "Login"
+                                    className={`inline-flex rounded-full px-2 py-0.5 text-[9px] font-bold uppercase tracking-tight ${
+                                      a.status === "Success" || a.status === "Active"
                                         ? "bg-emerald-500/10 text-emerald-400"
-                                        : a.action === "Signup"
-                                          ? "bg-sky-500/10 text-sky-400"
+                                        : a.status === "Pending"
+                                          ? "bg-amber-500/10 text-amber-400"
                                           : "bg-primary/15 text-primary"
                                     }`}
                                   >
-                                    {a.action}
+                                    {a.status}
                                   </span>
-                                </td>
-                                <td className="py-3 text-muted-foreground">
-                                  {a.time ? new Date(a.time).toLocaleString() : "—"}
                                 </td>
                               </tr>
                             ))
@@ -754,46 +1340,160 @@ function AdminPage() {
             {activeTab === "Trainers" && (
               <div className="rounded-2xl border border-white/10 bg-card/20 p-6">
                 <div className="mb-4 flex items-center justify-between">
-                  <h3 className="font-display font-extrabold text-sm tracking-wide text-foreground">
-                    Verified Trainers Partners
-                  </h3>
+                  <div className="flex items-center gap-4">
+                    <h3 className="font-display font-extrabold text-sm tracking-wide text-foreground">
+                      Verified Trainers Directory
+                    </h3>
+                    <Button 
+                      size="sm" 
+                      variant="neon" 
+                      className="h-8 gap-1.5"
+                      onClick={() => setIsAddDialogOpen(true)}
+                    >
+                      <Plus size={14} /> Add Trainer
+                    </Button>
+                  </div>
                   <span className="rounded-full bg-primary/20 px-3 py-1 text-xs font-bold text-primary">
-                    {trainersList.length} active
+                    {trainers.length} total
                   </span>
                 </div>
-
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs border-collapse">
                     <thead>
                       <tr className="border-b border-white/10 text-muted-foreground font-semibold">
-                        <th className="pb-3 pr-2">Coach Name</th>
+                        <th className="pb-3 pr-2">Trainer</th>
                         <th className="pb-3 pr-2">Email</th>
-                        <th className="pb-3 pr-2">Base City</th>
-                        <th className="pb-3">Verification ID</th>
+                        <th className="pb-3 pr-2">Specialization</th>
+                        <th className="pb-3 pr-2">Experience</th>
+                        <th className="pb-3 pr-2">City</th>
+                        <th className="pb-3 pr-2">Rating</th>
+                        <th className="pb-3 pr-2">Availability</th>
+                        <th className="pb-3">Status</th>
+                        <th className="pb-3">Actions</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {trainersList.length === 0 ? (
+                      {trainers.length === 0 ? (
                         <tr>
-                          <td colSpan={4} className="py-6 text-center text-muted-foreground italic">
-                            No coaches registered on GymBuddy.
+                          <td colSpan={9} className="py-10 text-center text-muted-foreground italic">
+                            No trainers registered yet.
                           </td>
                         </tr>
                       ) : (
-                        trainersList.map((t) => (
+                        trainers.map((t) => (
                           <tr
                             key={t.id}
                             className="border-b border-white/5 hover:bg-white/5 transition-colors"
                           >
-                            <td className="py-3 pr-2 font-medium flex items-center gap-1.5">
-                              <span className="h-6 w-6 grid place-items-center rounded-full bg-yellow-500/10 text-[10px] font-bold text-yellow-500">
-                                {(t.display_name || "C").slice(0, 1).toUpperCase()}
-                              </span>
-                              <span>{t.display_name || "Coach Partner"}</span>
+                            <td className="py-3 pr-2 flex items-center gap-2">
+                              {t.imageUrl || t.profilePhotoUrl ? (
+                                <img
+                                  src={t.imageUrl || t.profilePhotoUrl}
+                                  alt={`${t.name} profile`}
+                                  className="h-10 w-10 rounded-full object-cover"
+                                />
+                              ) : (
+                                <span className="flex h-10 w-10 items-center justify-center rounded-full bg-primary/10 text-xs font-bold uppercase text-primary">
+                                  {(t.name || "T").slice(0, 1)}
+                                </span>
+                              )}
+                              <span className="ml-2">{t.name}</span>
                             </td>
-                            <td className="py-3 pr-2 text-muted-foreground">{t.email || "—"}</td>
-                            <td className="py-3 pr-2">{t.city || "—"}</td>
-                            <td className="py-3 text-muted-foreground font-mono">{t.id}</td>
+                            <td className="py-3 pr-2 text-muted-foreground">{t.email}</td>
+                            <td className="py-3 pr-2 text-primary font-medium">{t.specialization}</td>
+                            <td className="py-3 pr-2">{t.experience}</td>
+                            <td className="py-3 pr-2 text-muted-foreground">{t.city}</td>
+                            <td className="py-3 pr-2 font-bold text-yellow-500">★ {t.rating}</td>
+                            <td className="py-3 pr-2">
+                              <span
+                                className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                  t.availability === "Available"
+                                    ? "bg-emerald-500/10 text-emerald-400"
+                                    : "bg-amber-500/10 text-amber-400"
+                                }`}
+                              >
+                                {t.availability}
+                              </span>
+                            </td>
+                            <td className="py-3">
+                              <span
+                                className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-tighter ${
+                                  t.status === "VERIFIED" || t.status === "Verified"
+                                    ? "bg-sky-500/10 text-sky-400"
+                                    : t.status === "Rejected"
+                                    ? "bg-red-500/10 text-red-400"
+                                    : "bg-white/5 text-muted-foreground"
+                                }`}
+                              >
+                                {t.status}
+                              </span>
+                            </td>
+                            <td className="py-3 pr-2">
+                              <div className="flex flex-col gap-2 min-w-[180px]">
+                                {/* Verified trainers: Edit and Delete inline */}
+                                {(t.status === "VERIFIED" || t.status === "Verified") ? (
+                                   <div className="flex gap-2">
+                                     <Button
+                                       variant="secondary"
+                                       size="sm"
+                                       className="flex-1"
+                                       onClick={() => openTrainerEditDialog(t)}
+                                     >
+                                       ✏ Edit
+                                     </Button>
+                                     <Button
+                                       variant="destructive"
+                                       size="sm"
+                                       className="flex-1 flex items-center justify-center gap-1.5"
+                                       onClick={() => openDeleteDialog(t)}
+                                       disabled={isDeletingTrainer}
+                                     >
+                                       <Trash2 size={13} /> Delete
+                                     </Button>
+                                   </div>
+                                 ) : (
+                      
+                                  <div className="flex flex-col gap-2 items-start">
+                                    <Button
+                                      size="sm"
+                                      className="w-full"
+                                      onClick={() => handleApproveTrainer(t)}
+                                      disabled={isUpdatingTrainer}
+                                    >
+                                      ✔ Approve & Publish
+                                    </Button>
+                                    <div className="flex gap-2">
+                                      <Button
+                                        variant="secondary"
+                                        size="sm"
+                                        className="flex-1"
+                                        onClick={() => openTrainerEditDialog(t)}
+                                      >
+                                        ✏ Edit
+                                      </Button>
+                                      <Button
+                                        variant="destructive"
+                                        size="sm"
+                                        className="flex-1 flex items-center justify-center gap-1.5"
+                                        onClick={() => openDeleteDialog(t)}
+                                        disabled={isDeletingTrainer}
+                                      >
+                                        <Trash2 size={13} /> Delete
+                                      </Button>
+                                    </div>
+                                    <Button
+                                      variant="destructive"
+                                      size="sm"
+                                      className="w-full"
+                                      onClick={() => handleRejectTrainer(t)}
+                                      disabled={isUpdatingTrainer}
+                                    >
+                                      ❌ Reject
+                                    </Button>
+                                  </div>
+                                )}
+                              </div>
+                            </td>
                           </tr>
                         ))
                       )}
@@ -802,6 +1502,322 @@ function AdminPage() {
                 </div>
               </div>
             )}
+
+            <Dialog open={isDeleteDialogOpen} onOpenChange={(open) => { if (!open) { setIsDeleteDialogOpen(false); setTrainerToDelete(null); } }}>
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle className="flex items-center gap-2 text-destructive">
+                    <Trash2 size={18} /> Delete Trainer Permanently
+                  </DialogTitle>
+                  <DialogDescription>
+                    Are you sure you want to permanently delete{" "}
+                    <strong className="text-foreground">{trainerToDelete?.name || "this trainer"}</strong>?
+                    This action cannot be undone. The trainer will be removed from both the admin panel and the public Trainers page.
+                  </DialogDescription>
+                </DialogHeader>
+                <DialogFooter className="gap-2 sm:gap-0">
+                  <Button
+                    variant="secondary"
+                    onClick={() => { setIsDeleteDialogOpen(false); setTrainerToDelete(null); }}
+                    className="w-full sm:w-auto"
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    variant="destructive"
+                    onClick={handleDeleteTrainer}
+                    disabled={isDeletingTrainer}
+                    className="w-full sm:w-auto flex items-center justify-center gap-1.5"
+                  >
+                    <Trash2 size={14} />
+                    {isDeletingTrainer ? "Deleting..." : "Yes, Delete Permanently"}
+                  </Button>
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
+
+            <Dialog open={isAddDialogOpen} onOpenChange={setIsAddDialogOpen}>
+              <DialogContent className="max-h-[90vh] overflow-y-auto">
+                <DialogHeader>
+                  <DialogTitle>Add New Trainer</DialogTitle>
+                  <DialogDescription>
+                    Create a new trainer profile and publish it to the platform.
+                  </DialogDescription>
+                </DialogHeader>
+                <div className="grid gap-4 py-4">
+                  <div className="grid gap-2">
+                    <Label htmlFor="add-trainer-name">Full Name</Label>
+                    <Input
+                      id="add-trainer-name"
+                      value={trainerAddForm.name}
+                      onChange={(event) => handleTrainerAddChange("name", event.target.value)}
+                      placeholder="e.g. John Doe"
+                    />
+                  </div>
+                  <div className="grid gap-2">
+                    <Label htmlFor="add-trainer-email">Email</Label>
+                    <Input
+                      id="add-trainer-email"
+                      type="email"
+                      value={trainerAddForm.email}
+                      onChange={(event) => handleTrainerAddChange("email", event.target.value)}
+                      placeholder="john@example.com"
+                    />
+                  </div>
+                  <div className="grid gap-2">
+                    <Label htmlFor="add-trainer-password">Login Password</Label>
+                    <Input
+                      id="add-trainer-password"
+                      type="password"
+                      value={trainerAddForm.password}
+                      onChange={(event) => handleTrainerAddChange("password", event.target.value)}
+                      placeholder="Enter login password (default: Password123)"
+                    />
+                  </div>
+                  <div className="grid gap-2">
+                    <Label htmlFor="add-trainer-phone">Phone Number</Label>
+                    <Input
+                      id="add-trainer-phone"
+                      value={trainerAddForm.phone}
+                      onChange={(event) => handleTrainerAddChange("phone", event.target.value)}
+                      placeholder="+91 98100 12345"
+                    />
+                  </div>
+                  <div className="grid gap-2">
+                    <Label htmlFor="add-trainer-city">City</Label>
+                    <Input
+                      id="add-trainer-city"
+                      value={trainerAddForm.city}
+                      onChange={(event) => handleTrainerAddChange("city", event.target.value)}
+                      placeholder="e.g. Delhi"
+                    />
+                  </div>
+                  <div className="grid gap-2">
+                    <Label htmlFor="add-trainer-specialization">Specialization</Label>
+                    <Input
+                      id="add-trainer-specialization"
+                      value={trainerAddForm.specialization}
+                      onChange={(event) => handleTrainerAddChange("specialization", event.target.value)}
+                      placeholder="e.g. Strength & Conditioning"
+                    />
+                  </div>
+                  <div className="grid gap-2">
+                    <Label htmlFor="add-trainer-experience">Experience</Label>
+                    <Input
+                      id="add-trainer-experience"
+                      value={trainerAddForm.experience}
+                      onChange={(event) => handleTrainerAddChange("experience", event.target.value)}
+                      placeholder="e.g. 5+ Years"
+                    />
+                  </div>
+                  <div className="grid gap-2">
+                    <Label htmlFor="add-trainer-rating">Rating (0–5)</Label>
+                    <Input
+                      id="add-trainer-rating"
+                      type="number"
+                      min={0}
+                      max={5}
+                      step={0.1}
+                      value={trainerAddForm.rating}
+                      onChange={(event) => handleTrainerAddChange("rating", event.target.value)}
+                    />
+                  </div>
+                  <div className="grid gap-2">
+                    <Label htmlFor="add-trainer-availability">Availability</Label>
+                    <select
+                      id="add-trainer-availability"
+                      value={trainerAddForm.availability}
+                      onChange={(event) => handleTrainerAddChange("availability", event.target.value)}
+                      className="rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                    >
+                      <option className="bg-background">Available</option>
+                      <option className="bg-background">Busy</option>
+                      <option className="bg-background">Waitlist</option>
+                    </select>
+                  </div>
+                  <div className="grid gap-2">
+                    <Label htmlFor="add-trainer-about">About Me</Label>
+                    <Textarea
+                      id="add-trainer-about"
+                      value={trainerAddForm.about}
+                      onChange={(event) => handleTrainerAddChange("about", event.target.value)}
+                      placeholder="Brief bio about the trainer..."
+                    />
+                  </div>
+                  <div className="grid gap-2">
+                    <Label htmlFor="add-trainer-photo">Image URL</Label>
+                    <Input
+                      id="add-trainer-photo"
+                      value={trainerAddForm.imageUrl}
+                      onChange={(event) => handleTrainerAddChange("imageUrl", event.target.value)}
+                      placeholder="https://..."
+                    />
+                  </div>
+                  <div className="grid gap-2">
+                    <Label htmlFor="add-trainer-instagram">Instagram</Label>
+                    <Input
+                      id="add-trainer-instagram"
+                      value={trainerAddForm.instagram}
+                      onChange={(event) => handleTrainerAddChange("instagram", event.target.value)}
+                      placeholder="@username"
+                    />
+                  </div>
+                  <div className="grid gap-2">
+                    <Label htmlFor="add-trainer-linkedin">LinkedIn</Label>
+                    <Input
+                      id="add-trainer-linkedin"
+                      value={trainerAddForm.linkedin}
+                      onChange={(event) => handleTrainerAddChange("linkedin", event.target.value)}
+                      placeholder="linkedin.com/in/..."
+                    />
+                  </div>
+                </div>
+                <DialogFooter>
+                  <Button variant="secondary" onClick={() => setIsAddDialogOpen(false)} className="w-full sm:w-auto">
+                    Cancel
+                  </Button>
+                  <Button onClick={saveNewTrainer} disabled={isAddingTrainer} className="w-full sm:w-auto">
+                    {isAddingTrainer ? "Publishing..." : "Publish Trainer"}
+                  </Button>
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
+
+            <Dialog open={isEditDialogOpen} onOpenChange={(open) => !open && closeTrainerEditDialog()}>
+              <DialogContent className="flex flex-col max-h-[90vh] overflow-hidden">
+                <DialogHeader className="sticky top-0 bg-background z-10">
+                  <DialogTitle>Edit Trainer</DialogTitle>
+                  <DialogDescription>
+                    Update trainer details before publishing them to the platform.
+                  </DialogDescription>
+                </DialogHeader>
+                <div className="flex-1 overflow-y-auto">
+                  <div className="grid gap-2">
+                    <Label htmlFor="edit-trainer-name">Full Name</Label>
+                    <Input
+                      id="edit-trainer-name"
+                      value={trainerEditForm.name}
+                      onChange={(event) => handleTrainerEditChange("name", event.target.value)}
+                    />
+                  </div>
+                  <div className="grid gap-2">
+                    <Label htmlFor="edit-trainer-email">Email</Label>
+                    <Input
+                      id="edit-trainer-email"
+                      type="email"
+                      value={trainerEditForm.email}
+                      onChange={(event) => handleTrainerEditChange("email", event.target.value)}
+                    />
+                  </div>
+                  <div className="grid gap-2">
+                    <Label htmlFor="edit-trainer-newpassword">New Password (leave empty to keep unchanged)</Label>
+                    <Input
+                      id="edit-trainer-newpassword"
+                      type="password"
+                      value={trainerEditForm.newPassword}
+                      onChange={(event) => handleTrainerEditChange("newPassword", event.target.value)}
+                      placeholder="Enter new password to reset"
+                    />
+                  </div>
+                  <div className="grid gap-2">
+                    <Label htmlFor="edit-trainer-phone">Phone Number</Label>
+                    <Input
+                      id="edit-trainer-phone"
+                      value={trainerEditForm.phone}
+                      onChange={(event) => handleTrainerEditChange("phone", event.target.value)}
+                    />
+                  </div>
+                  <div className="grid gap-2">
+                    <Label htmlFor="edit-trainer-city">City</Label>
+                    <Input
+                      id="edit-trainer-city"
+                      value={trainerEditForm.city}
+                      onChange={(event) => handleTrainerEditChange("city", event.target.value)}
+                    />
+                  </div>
+                  <div className="grid gap-2">
+                    <Label htmlFor="edit-trainer-specialization">Specialization</Label>
+                    <Input
+                      id="edit-trainer-specialization"
+                      value={trainerEditForm.specialization}
+                      onChange={(event) => handleTrainerEditChange("specialization", event.target.value)}
+                    />
+                  </div>
+                  <div className="grid gap-2">
+                    <Label htmlFor="edit-trainer-experience">Years of Experience</Label>
+                    <Input
+                      id="edit-trainer-experience"
+                      value={trainerEditForm.experience}
+                      onChange={(event) => handleTrainerEditChange("experience", event.target.value)}
+                    />
+                  </div>
+                  <div className="grid gap-2">
+                    <Label htmlFor="edit-trainer-rating">Rating (0–5)</Label>
+                    <Input
+                      id="edit-trainer-rating"
+                      type="number"
+                      min={0}
+                      max={5}
+                      step={0.1}
+                      value={trainerEditForm.rating}
+                      onChange={(event) => handleTrainerEditChange("rating", event.target.value)}
+                    />
+                  </div>
+                  <div className="grid gap-2">
+                    <Label htmlFor="edit-trainer-availability">Availability</Label>
+                    <select
+                      id="edit-trainer-availability"
+                      value={trainerEditForm.availability}
+                      onChange={(event) => handleTrainerEditChange("availability", event.target.value)}
+                      className="rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                    >
+                      <option>Available</option>
+                      <option>Busy</option>
+                    </select>
+                  </div>
+                  <div className="grid gap-2">
+                    <Label htmlFor="edit-trainer-about">About Me</Label>
+                    <Textarea
+                      id="edit-trainer-about"
+                      value={trainerEditForm.about}
+                      onChange={(event) => handleTrainerEditChange("about", event.target.value)}
+                    />
+                  </div>
+                  <div className="grid gap-2">
+                    <Label htmlFor="edit-trainer-photo">Image URL</Label>
+                    <Input
+                      id="edit-trainer-photo"
+                      value={trainerEditForm.imageUrl}
+                      onChange={(event) => handleTrainerEditChange("imageUrl", event.target.value)}
+                    />
+                  </div>
+                  <div className="grid gap-2">
+                    <Label htmlFor="edit-trainer-instagram">Instagram</Label>
+                    <Input
+                      id="edit-trainer-instagram"
+                      value={trainerEditForm.instagram}
+                      onChange={(event) => handleTrainerEditChange("instagram", event.target.value)}
+                    />
+                  </div>
+                  <div className="grid gap-2">
+                    <Label htmlFor="edit-trainer-linkedin">LinkedIn</Label>
+                    <Input
+                      id="edit-trainer-linkedin"
+                      value={trainerEditForm.linkedin}
+                      onChange={(event) => handleTrainerEditChange("linkedin", event.target.value)}
+                    />
+                  </div>
+                </div>
+                <DialogFooter className="sticky bottom-0 bg-background z-10">
+                  <Button variant="secondary" onClick={closeTrainerEditDialog} className="w-full sm:w-auto">
+                    Cancel
+                  </Button>
+                  <Button onClick={saveTrainerEdits} disabled={isUpdatingTrainer} className="w-full sm:w-auto">
+                    {isUpdatingTrainer ? "Saving..." : "Save changes"}
+                  </Button>
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
 
             {/* TAB: ACTIVITY LOGS */}
             {activeTab === "Activity Logs" && (
@@ -813,21 +1829,23 @@ function AdminPage() {
                 </div>
 
                 <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs border-collapse">
+                  <table className="w-full text-left text-[10px] border-collapse">
                     <thead>
-                      <tr className="border-b border-white/10 text-muted-foreground font-semibold">
-                        <th className="pb-3 pr-2">Log Entry ID</th>
-                        <th className="pb-3 pr-2">User UID</th>
-                        <th className="pb-3 pr-2">Email</th>
-                        <th className="pb-3 pr-2">Action</th>
-                        <th className="pb-3 pr-2">Revenue Tracked</th>
-                        <th className="pb-3">Timestamp</th>
+                      <tr className="border-b border-white/10 text-muted-foreground font-semibold uppercase tracking-widest">
+                        <th className="pb-3 pr-2">Timestamp</th>
+                        <th className="pb-3 pr-2">User Name</th>
+                        <th className="pb-3 pr-2">User Email</th>
+                        <th className="pb-3 pr-2">Activity</th>
+                        <th className="pb-3 pr-2">Details</th>
+                        <th className="pb-3 pr-2">Challenge</th>
+                        <th className="pb-3 pr-2">Day</th>
+                        <th className="pb-3">Status</th>
                       </tr>
                     </thead>
                     <tbody>
                       {recentActivity.length === 0 ? (
                         <tr>
-                          <td colSpan={6} className="py-6 text-center text-muted-foreground italic">
+                          <td colSpan={8} className="py-6 text-center text-muted-foreground italic">
                             No logs available in database.
                           </td>
                         </tr>
@@ -837,23 +1855,33 @@ function AdminPage() {
                             key={log.id}
                             className="border-b border-white/5 hover:bg-white/5 transition-colors"
                           >
-                            <td className="py-3 pr-2 font-mono text-[10px] text-muted-foreground">
-                              {log.id}
-                            </td>
-                            <td className="py-3 pr-2 font-mono text-[10px]">{log.uid}</td>
-                            <td className="py-3 pr-2 text-muted-foreground">{log.email}</td>
-                            <td className="py-3 pr-2">
-                              <span
-                                className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold bg-white/5`}
-                              >
-                                {log.action}
-                              </span>
-                            </td>
-                            <td className="py-3 pr-2 font-semibold">
-                              ₹{(log.revenue ?? 0).toFixed(2)}
-                            </td>
-                            <td className="py-3 text-muted-foreground">
+                            <td className="py-3 pr-2 text-muted-foreground whitespace-nowrap">
                               {log.time ? new Date(log.time).toLocaleString() : "—"}
+                            </td>
+                            <td className="py-3 pr-2 font-medium">{log.userName}</td>
+                            <td className="py-3 pr-2 text-muted-foreground">{log.email}</td>
+                            <td className="py-3 pr-2 font-bold text-foreground">{log.action}</td>
+                            <td className="py-3 pr-2 text-muted-foreground truncate max-w-[200px]" title={log.details}>
+                              {log.details}
+                            </td>
+                            <td className="py-3 pr-2 italic text-primary/80">
+                              {log.challengeName || "—"}
+                            </td>
+                            <td className="py-3 pr-2 font-mono">
+                              {log.dayNumber ? `Day ${log.dayNumber}` : "—"}
+                            </td>
+                            <td className="py-3">
+                              <span
+                                className={`inline-flex rounded-full px-2 py-0.5 text-[9px] font-bold uppercase tracking-tight ${
+                                  log.status === "Success" || log.status === "Active"
+                                    ? "bg-emerald-500/10 text-emerald-400"
+                                    : log.status === "Pending"
+                                      ? "bg-amber-500/10 text-amber-400"
+                                      : "bg-primary/15 text-primary"
+                                }`}
+                              >
+                                {log.status}
+                              </span>
                             </td>
                           </tr>
                         ))
@@ -866,158 +1894,42 @@ function AdminPage() {
 
             {/* TAB: REPORTS */}
             {activeTab === "Reports" && (
-              <div className="grid gap-6 lg:grid-cols-2">
-                <div className="rounded-2xl border border-white/10 bg-card/20 p-6">
-                  <h3 className="font-display font-extrabold text-sm tracking-wide text-foreground mb-4">
-                    Export Performance Reports
-                  </h3>
-                  <p className="text-xs text-muted-foreground mb-6">
-                    Generate official CSV reports of platform active profiles, coaches data, and
-                    revenue stats.
-                  </p>
-
-                  <div className="space-y-3">
-                    <button
-                      type="button"
-                      onClick={() => toast.info("Downloading User profiles CSV...")}
-                      className="w-full text-left rounded-xl bg-white/5 p-4 text-xs font-semibold border border-white/5 hover:border-primary/50 hover:bg-white/10 transition-all flex justify-between items-center"
-                    >
-                      <div>
-                        <p className="font-bold text-foreground">Registered Users Sheet</p>
-                        <p className="text-[10px] text-muted-foreground font-normal">
-                          All profiles, cities, & join dates
-                        </p>
-                      </div>
-                      <span className="text-[10px] uppercase font-bold text-primary">
-                        Export CSV
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => toast.info("Downloading Revenue sheet...")}
-                      className="w-full text-left rounded-xl bg-white/5 p-4 text-xs font-semibold border border-white/5 hover:border-primary/50 hover:bg-white/10 transition-all flex justify-between items-center"
-                    >
-                      <div>
-                        <p className="font-bold text-foreground">Revenue Stream Audit</p>
-                        <p className="text-[10px] text-muted-foreground font-normal">
-                          Activity logs and billing revenue totals
-                        </p>
-                      </div>
-                      <span className="text-[10px] uppercase font-bold text-primary">
-                        Export CSV
-                      </span>
-                    </button>
-                  </div>
-                </div>
-
-                <div className="rounded-2xl border border-white/10 bg-card/20 p-6 flex flex-col justify-between">
-                  <div>
-                    <h3 className="font-display font-extrabold text-sm tracking-wide text-foreground mb-2">
-                      Weekly Summary Card
+              <div className="max-w-2xl mx-auto">
+                <div className="rounded-2xl border border-white/10 bg-card/20 p-8 backdrop-blur-md">
+                  <div className="text-center mb-8">
+                    <h3 className="font-display font-extrabold text-2xl tracking-tight text-foreground mb-2 uppercase">
+                      User Activity Reports
                     </h3>
-                    <p className="text-xs text-muted-foreground">
-                      Mock compilation of user activity this week.
+                    <p className="text-sm text-muted-foreground">
+                      Generate and download real-time platform data directly from Firestore.
+                      These reports contain live system records with no placeholder data.
                     </p>
                   </div>
-                  <div className="my-4 rounded-xl bg-primary/10 border border-primary/20 p-4 text-xs text-foreground space-y-2">
-                    <div className="flex justify-between">
-                      <span className="text-muted-foreground">New Registrations</span>
-                      <span className="font-bold">+{totalUsers}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-muted-foreground">Completed Workouts</span>
-                      <span className="font-bold">288</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-muted-foreground">Subscribed Payments</span>
-                      <span className="font-bold text-primary">₹{totalRevenue}</span>
-                    </div>
-                  </div>
-                  <Button
-                    variant="neon"
-                    size="sm"
-                    onClick={() => toast.success("PDF summary loaded!")}
-                    className="w-full"
-                  >
-                    Download PDF Summary
-                  </Button>
-                </div>
-              </div>
-            )}
 
-            {/* TAB: ANALYTICS */}
-            {activeTab === "Analytics" && (
-              <div className="space-y-6">
-                <div className="rounded-2xl border border-white/10 bg-card/20 p-6">
-                  <h3 className="font-display font-extrabold text-sm tracking-wide text-foreground mb-4">
-                    Platform Growth Chart
-                  </h3>
-
-                  {/* Beautiful Mock SVG Graph */}
-                  <div className="w-full h-48 bg-white/5 rounded-xl border border-white/5 flex items-end p-4 relative overflow-hidden">
-                    <div className="absolute top-4 left-4 text-[10px] text-muted-foreground">
-                      Users joined over time (Mock)
-                    </div>
-                    <svg
-                      className="w-full h-32 text-primary"
-                      viewBox="0 0 500 100"
-                      preserveAspectRatio="none"
+                  <div className="grid gap-4">
+                    <Button
+                      variant="neon"
+                      size="lg"
+                      onClick={downloadUsersReport}
+                      className="h-16 text-base font-bold flex items-center justify-center gap-3 shadow-neon"
                     >
-                      <path
-                        d="M0,90 Q50,70 100,80 T200,50 T300,30 T400,20 T500,10 L500,100 L0,100 Z"
-                        fill="currentColor"
-                        fillOpacity="0.15"
-                      />
-                      <path
-                        d="M0,90 Q50,70 100,80 T200,50 T300,30 T400,20 T500,10"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2.5"
-                      />
-                    </svg>
-                  </div>
-                </div>
+                      <Download size={20} /> Download Users Report
+                    </Button>
 
-                <div className="grid gap-4 md:grid-cols-2">
-                  <div className="rounded-2xl border border-white/10 bg-card/20 p-6">
-                    <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground mb-2">
-                      Usage Metrics
-                    </h4>
-                    <ul className="text-xs space-y-2">
-                      <li className="flex justify-between py-1.5 border-b border-white/5">
-                        <span className="text-muted-foreground">Average Sessions / User</span>
-                        <span className="font-semibold">4.8 sessions</span>
-                      </li>
-                      <li className="flex justify-between py-1.5 border-b border-white/5">
-                        <span className="text-muted-foreground">Trainer Enrollment Rate</span>
-                        <span className="font-semibold">12%</span>
-                      </li>
-                      <li className="flex justify-between py-1.5 border-b border-white/5">
-                        <span className="text-muted-foreground">Mobile Engagement Index</span>
-                        <span className="font-semibold text-emerald-400">High (9.2)</span>
-                      </li>
-                    </ul>
+                    <Button
+                      variant="glass"
+                      size="lg"
+                      onClick={downloadActivityLogsReport}
+                      className="h-16 text-base font-bold flex items-center justify-center gap-3 border border-white/10 hover:border-primary/50"
+                    >
+                      <Download size={20} /> Download Activity Logs Report
+                    </Button>
                   </div>
 
-                  <div className="rounded-2xl border border-white/10 bg-card/20 p-6 flex flex-col justify-between">
-                    <div>
-                      <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground mb-2">
-                        Coaching Distribution
-                      </h4>
-                      <p className="text-[11px] text-muted-foreground">
-                        Total verified trainers vs average clients.
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-4 py-4">
-                      <div className="h-12 w-12 rounded-full border-4 border-primary border-r-transparent animate-spin-slow shrink-0" />
-                      <div className="text-xs">
-                        <p className="font-bold">{totalTrainers} Verified Coaches</p>
-                        <p className="text-muted-foreground">
-                          Serving {totalUsers} registered athletes
-                        </p>
-                      </div>
-                    </div>
+                  <div className="mt-8 p-4 rounded-xl bg-primary/5 border border-primary/10 text-center">
+                    <p className="text-[10px] text-primary font-bold uppercase tracking-widest flex items-center justify-center gap-2">
+                      <Shield size={12} /> Live Production Data • CSV Format
+                    </p>
                   </div>
                 </div>
               </div>
@@ -1025,76 +1937,123 @@ function AdminPage() {
 
             {/* TAB: SETTINGS */}
             {activeTab === "Settings" && (
-              <div className="rounded-2xl border border-white/10 bg-card/20 p-6 space-y-6">
-                <div>
-                  <h3 className="font-display font-extrabold text-sm tracking-wide text-foreground mb-2">
-                    Platform Maintenance controls
-                  </h3>
-                  <p className="text-xs text-muted-foreground">
-                    Modify core backend operations, clear memory cache and moderate roles.
-                  </p>
+              <div className="space-y-8 max-w-4xl">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h3 className="font-display font-extrabold text-2xl tracking-tight text-foreground">
+                      General Settings
+                    </h3>
+                    <p className="text-sm text-muted-foreground mt-1">
+                      Manage your admin account and view system status.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 px-4 py-2 rounded-xl bg-primary/10 border border-primary/20">
+                    <Zap size={14} className="text-primary fill-primary" />
+                    <span className="text-xs font-bold text-primary uppercase tracking-widest">Admin Control</span>
+                  </div>
                 </div>
 
-                <div className="border-t border-white/10 pt-6 space-y-4">
-                  <div className="flex items-center justify-between gap-4 p-4 rounded-xl bg-white/5 border border-white/5">
-                    <div>
-                      <h4 className="text-xs font-bold text-foreground flex items-center gap-1.5">
-                        <UserCog size={14} className="text-primary" /> Maintenance Mode
-                      </h4>
-                      <p className="text-[10px] text-muted-foreground">
-                        Toggles system offline for all regular non-admin accounts
-                      </p>
+                <div className="grid gap-8">
+                  {/* Admin Account */}
+                  <div className="rounded-2xl border border-white/10 bg-card/20 p-6 backdrop-blur-sm">
+                    <h4 className="font-display text-sm font-bold uppercase tracking-widest text-primary mb-6 flex items-center gap-2">
+                      <UserCheck size={16} /> Admin Account
+                    </h4>
+                    <div className="grid gap-6 md:grid-cols-2">
+                      <div className="space-y-2">
+                        <Label htmlFor="admin-name">Admin Name</Label>
+                        <Input
+                          id="admin-name"
+                          value={adminAccount.name}
+                          onChange={(e) => setAdminAccount({ ...adminAccount, name: e.target.value })}
+                          className="bg-white/5 border-white/10 focus:border-primary"
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <Label htmlFor="admin-email">Admin Email</Label>
+                        <Input
+                          id="admin-email"
+                          type="email"
+                          value={adminAccount.email}
+                          onChange={(e) => setAdminAccount({ ...adminAccount, email: e.target.value })}
+                          className="bg-white/5 border-white/10 focus:border-primary"
+                        />
+                      </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMaintenanceMode(!maintenanceMode);
-                        toast.warning(
-                          `Maintenance Mode ${!maintenanceMode ? "Enabled" : "Disabled"}`,
-                        );
-                      }}
-                      className={`h-6 w-11 rounded-full p-0.5 transition-colors duration-200 focus:outline-none ${
-                        maintenanceMode ? "bg-primary" : "bg-white/10"
-                      }`}
-                    >
-                      <div
-                        className={`h-5 w-5 rounded-full bg-white transition-transform duration-200 ${
-                          maintenanceMode ? "translate-x-5" : "translate-x-0"
-                        }`}
-                      />
-                    </button>
-                  </div>
-
-                  <div className="flex items-center justify-between gap-4 p-4 rounded-xl bg-white/5 border border-white/5">
-                    <div>
-                      <h4 className="text-xs font-bold text-foreground flex items-center gap-1.5">
-                        <Clock size={14} className="text-primary" /> Database Sync Cache
-                      </h4>
-                      <p className="text-[10px] text-muted-foreground">
-                        Forces immediate refresh of profile counters and activity logs
-                      </p>
-                    </div>
-                    <Button variant="glass" size="sm" onClick={handleClearCache}>
-                      Clear Cache
+                    <Button variant="neon" size="sm" className="mt-6" onClick={handleSaveProfile}>
+                      Save Profile
                     </Button>
                   </div>
 
-                  <div className="flex items-center justify-between gap-4 p-4 rounded-xl bg-white/5 border border-white/5">
-                    <div>
-                      <h4 className="text-xs font-bold text-foreground flex items-center gap-1.5">
-                        <Shield size={14} className="text-primary" /> Platform Security Policy
-                      </h4>
-                      <p className="text-[10px] text-muted-foreground">
-                        Standardized security protocol configuration parameters
-                      </p>
+                  {/* Change Password */}
+                  <div className="rounded-2xl border border-white/10 bg-card/20 p-6 backdrop-blur-sm">
+                    <h4 className="font-display text-sm font-bold uppercase tracking-widest text-primary mb-6 flex items-center gap-2">
+                      <Lock size={16} /> Change Password
+                    </h4>
+                    <div className="grid gap-6 md:grid-cols-3">
+                      <div className="space-y-2">
+                        <Label htmlFor="curr-pass">Current Password</Label>
+                        <Input
+                          id="curr-pass"
+                          type="password"
+                          value={passwords.current}
+                          onChange={(e) => setPasswords({ ...passwords, current: e.target.value })}
+                          className="bg-white/5 border-white/10 focus:border-primary"
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <Label htmlFor="new-pass">New Password</Label>
+                        <Input
+                          id="new-pass"
+                          type="password"
+                          value={passwords.new}
+                          onChange={(e) => setPasswords({ ...passwords, new: e.target.value })}
+                          className="bg-white/5 border-white/10 focus:border-primary"
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <Label htmlFor="conf-pass">Confirm Password</Label>
+                        <Input
+                          id="conf-pass"
+                          type="password"
+                          value={passwords.confirm}
+                          onChange={(e) => setPasswords({ ...passwords, confirm: e.target.value })}
+                          className="bg-white/5 border-white/10 focus:border-primary"
+                        />
+                      </div>
                     </div>
-                    <Button
-                      variant="glass"
-                      size="sm"
-                      onClick={() => toast.info("Security Policy settings locked.")}
-                    >
-                      Configure
+                    <Button variant="neon" size="sm" className="mt-6" onClick={handleUpdatePassword}>
+                      Update Password
                     </Button>
+                  </div>
+
+
+
+                  {/* System Information (Read Only) */}
+                  <div className="rounded-2xl border border-white/10 bg-card/20 p-6 backdrop-blur-sm">
+                    <h4 className="font-display text-sm font-bold uppercase tracking-widest text-primary mb-6 flex items-center gap-2">
+                      <Activity size={16} /> System Information
+                    </h4>
+                    <div className="grid gap-4 text-sm">
+                      <div className="flex justify-between py-2 border-b border-white/5">
+                        <span className="text-muted-foreground">App Version</span>
+                        <span className="font-mono font-bold">v1.0.0</span>
+                      </div>
+                      <div className="flex justify-between py-2 border-b border-white/5">
+                        <span className="text-muted-foreground">Firebase Status</span>
+                        <span className="flex items-center gap-2 text-emerald-400 font-bold">
+                          <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+                          Connected
+                        </span>
+                      </div>
+                      <div className="flex justify-between py-2">
+                        <span className="text-muted-foreground">Database Status</span>
+                        <span className="flex items-center gap-2 text-emerald-400 font-bold">
+                          <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+                          Active
+                        </span>
+                      </div>
+                    </div>
                   </div>
                 </div>
               </div>

@@ -4,8 +4,8 @@ import { MapPin, Users, Award, Calendar, ChevronLeft, Check, Compass, ShieldAler
 import { PageShell } from "@/components/gymbuddy-shell";
 import { Reveal } from "@/components/reveal";
 import { Button } from "@/components/ui/button";
-import { trainers } from "@/data/trainers";
-import { SAMPLE_EVENTS } from "@/lib/firebase";
+import { SAMPLE_EVENTS, logUserActivity, auth, getProfile, db } from "@/lib/firebase";
+import { collection, getDocs, query, where } from "firebase/firestore";
 import { toast } from "sonner";
 
 // Static city crew metadata mapping
@@ -119,10 +119,35 @@ const cityCrewData: Record<
 };
 
 export const Route = createFileRoute("/crews/$city")({
-  loader: ({ params }) => {
+  loader: async ({ params }) => {
     const cityKey = params.city.toLowerCase();
     const crew = cityCrewData[cityKey];
-    return { crew, city: params.city };
+
+    // Fetch local coaches from Firestore dynamically
+    let localCoaches: any[] = [];
+    try {
+      const trainersRef = collection(db, "trainers");
+      const q = query(trainersRef, where("published", "==", true));
+      const snap = await getDocs(q);
+      localCoaches = snap.docs
+        .map((docSnap) => {
+          const data = docSnap.data();
+          return {
+            slug: docSnap.id,
+            name: data.name || "Unnamed Trainer",
+            place: data.city || "",
+            gym: data.gym || "",
+            specialty: data.specialization || "General Fitness",
+            image: data.imageUrl || data.profilePhotoUrl || "",
+            rating: data.rating || 0,
+          };
+        })
+        .filter((c) => c.place?.toLowerCase().includes(params.city.toLowerCase()));
+    } catch (e) {
+      console.error("Failed to load local coaches from Firestore:", e);
+    }
+
+    return { crew, city: params.city, localCoaches };
   },
   head: ({ loaderData }) => ({
     meta: [
@@ -146,28 +171,50 @@ export const Route = createFileRoute("/crews/$city")({
 });
 
 function CrewPage() {
-  const { crew, city } = Route.useLoaderData();
+  const { crew, city, localCoaches } = Route.useLoaderData();
   const [joined, setJoined] = useState(() => {
     return localStorage.getItem(`joined_crew_${city.toLowerCase()}`) === "true";
   });
 
   const cityDisplayName = city.charAt(0).toUpperCase() + city.slice(1);
 
-  // Filter coaches/trainers belonging to this city
-  const localCoaches = useMemo(() => {
-    return trainers.filter((t) =>
-      t.place.toLowerCase().includes(city.toLowerCase())
-    );
-  }, [city]);
-
-  const handleJoin = () => {
+  const handleJoin = async () => {
+    const user = auth.currentUser;
+    const profile = user ? await getProfile(user.uid) : null;
+    
     if (joined) {
       localStorage.removeItem(`joined_crew_${city.toLowerCase()}`);
       setJoined(false);
+      
+      if (user) {
+        await logUserActivity(
+          user.uid,
+          user.email || "",
+          profile?.display_name || "Athlete",
+          "Cancelled Challenge",
+          `Left the ${cityDisplayName} Crew`,
+          "Cancelled",
+          `${cityDisplayName} Crew`
+        );
+      }
+      
       toast.success(`Left the ${cityDisplayName} Crew`);
     } else {
       localStorage.setItem(`joined_crew_${city.toLowerCase()}`, "true");
       setJoined(true);
+      
+      if (user) {
+        await logUserActivity(
+          user.uid,
+          user.email || "",
+          profile?.display_name || "Athlete",
+          "Joined Community Challenge",
+          `Joined the ${cityDisplayName} Crew`,
+          "Active",
+          `${cityDisplayName} Crew`
+        );
+      }
+      
       toast.success(`Successfully joined the ${cityDisplayName} Crew! Welcome to the team 💪`);
     }
   };

@@ -157,31 +157,53 @@ function Contact() {
             </div>
           </div>
 
-          <form className="contact-form" onSubmit={(e) => e.preventDefault()}>
+          <form 
+            className="contact-form" 
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const formData = new FormData(e.currentTarget);
+              const data = {
+                name: formData.get("name") as string,
+                email: formData.get("email") as string,
+                phone: formData.get("phone") as string,
+                subject: formData.get("subject") as string,
+                message: formData.get("message") as string,
+              };
+              
+              try {
+                const { submitContact } = await import("@/services/phpApi");
+                await submitContact(data);
+                alert("Message sent successfully!");
+                (e.target as HTMLFormElement).reset();
+              } catch (err: any) {
+                alert(err.message || "Failed to send message.");
+              }
+            }}
+          >
             <label>
               Full name
-              <input required placeholder="Aditya Malhotra" />
+              <input name="name" required placeholder="Aditya Malhotra" />
             </label>
             <label>
               Email address
-              <input required type="email" placeholder="aditya@example.in" />
+              <input name="email" required type="email" placeholder="aditya@example.in" />
             </label>
             <label>
               Phone
-              <input required placeholder="+91 98XXXXXXXX" />
+              <input name="phone" required placeholder="+91 98XXXXXXXX" />
             </label>
             <label>
               Topic
-              <select>
-                <option>Member support</option>
-                <option>Trainer application</option>
-                <option>Partnership</option>
-                <option>Press</option>
+              <select name="subject">
+                <option value="Member support">Member support</option>
+                <option value="Trainer application">Trainer application</option>
+                <option value="Partnership">Partnership</option>
+                <option value="Press">Press</option>
               </select>
             </label>
             <label>
               Message
-              <textarea required rows={5} placeholder="Tell us how we can help." />
+              <textarea name="message" required rows={5} placeholder="Tell us how we can help." />
             </label>
             <Button variant="neon" size="lg" type="submit">
               Send message

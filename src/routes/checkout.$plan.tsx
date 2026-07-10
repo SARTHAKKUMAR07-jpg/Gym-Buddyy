@@ -16,6 +16,7 @@ import { PageShell } from "@/components/gymbuddy-shell";
 import { Reveal } from "@/components/reveal";
 import { Button } from "@/components/ui/button";
 import { planBySlug } from "@/data/plans";
+import { auth, addUserActivePlan, logUserActivity, createBooking } from "@/lib/firebase";
 import { userStore } from "@/lib/user-store";
 
 export const Route = createFileRoute("/checkout/$plan")({
@@ -87,84 +88,65 @@ function Checkout() {
   const navigate = useNavigate();
   const [method, setMethod] = useState<(typeof methods)[number]["id"]>("upi");
   const [processing, setProcessing] = useState(false);
-  const [done, setDone] = useState(false);
 
   const base = parsePrice(plan.price);
   const gst = Math.round(base * 0.18);
   const total = base + gst;
 
-  const onSubmit = (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    setProcessing(true);
-    setTimeout(() => {
-      setProcessing(false);
-      setDone(true);
-      userStore.addPlan({
-        slug: plan.slug,
-        name: plan.name,
-        price: plan.price,
-        trainer: plan.trainer,
-        enrolledAt: new Date().toISOString(),
-      });
-      toast.success("Payment successful", {
-        description: `${plan.name} is now active in your dashboard.`,
-      });
-    }, 1100);
+const onSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
+  e.preventDefault();
+  setProcessing(true);
+  const activePlan = {
+    slug: plan.slug,
+    name: plan.name,
+    price: plan.price,
+    trainer: plan.trainer,
+    enrolledAt: new Date().toISOString(),
   };
-
-  if (done) {
-    return (
-      <PageShell>
-        <section className="section-shell" style={{ paddingTop: "8rem" }}>
-          <Reveal>
-            <div style={{ maxWidth: "40rem", marginInline: "auto", textAlign: "center" }}>
-              <div
-                style={{
-                  width: "5rem",
-                  height: "5rem",
-                  borderRadius: "50%",
-                  background: "oklch(0.64 0.26 27 / 14%)",
-                  border: "2px solid var(--primary)",
-                  display: "grid",
-                  placeItems: "center",
-                  marginInline: "auto",
-                  boxShadow: "0 0 50px var(--primary-glow-strong)",
-                }}
-              >
-                <Check size={36} color="var(--primary)" strokeWidth={3} />
-              </div>
-              <p className="eyebrow" style={{ justifyContent: "center", marginTop: "2rem" }}>
-                Payment confirmed
-              </p>
-              <h1 className="subpage-title">
-                Welcome to <span>{plan.name}.</span>
-              </h1>
-              <p className="subpage-copy" style={{ marginInline: "auto" }}>
-                Order #GB{Date.now().toString().slice(-8)} · ₹{total.toLocaleString("en-IN")} paid
-                via {methods.find((m) => m.id === method)?.label}. A receipt has been sent to your
-                email. Coach {plan.trainer.split(" · ")[0]} will be in touch within 12 hours.
-              </p>
-              <div
-                className="trainer-cta"
-                style={{ justifyContent: "center", marginTop: "2.5rem" }}
-              >
-                <Button variant="neon" size="lg" asChild>
-                  <Link to="/dashboard">
-                    Open dashboard <ArrowRight size={16} />
-                  </Link>
-                </Button>
-                <Button variant="glass" size="lg" asChild>
-                  <Link to="/workout-plans/$slug" params={{ slug: plan.slug }}>
-                    View plan details
-                  </Link>
-                </Button>
-              </div>
-            </div>
-          </Reveal>
-        </section>
-      </PageShell>
-    );
+  userStore.addPlan(activePlan);
+  if (auth.currentUser) {
+    try {
+      await addUserActivePlan(auth.currentUser.uid, activePlan);
+      await logUserActivity(
+        auth.currentUser.uid,
+        auth.currentUser.email || "",
+        auth.currentUser.displayName || "Athlete",
+        "Joined Trainer",
+        `Enrolled in ${plan.name} with ${plan.trainer}`,
+        "Success",
+      );
+    } catch (err) {
+      console.error("Failed to save active plan to Firebase:", err);
+    }
   }
+  // Create booking record
+  const booking = {
+    userId: auth.currentUser?.uid || "",
+    trainerId: "",
+    trainerName: plan.trainer,
+    trainerEmail: "",
+    trainerSpecialization: "",
+    trainerImageUrl: "",
+    planSlug: plan.slug,
+    planName: plan.name,
+    price: plan.price,
+    status: "pending" as const,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+  try {
+    const bookingId = await createBooking(booking);
+    toast.success("Payment successful", {
+      description: `${plan.name} is now active in your dashboard.`,
+    });
+    setProcessing(false);
+    navigate({ to: `/booking/success/${bookingId}` });
+  } catch (err) {
+    console.error("Booking creation failed:", err);
+    toast.error("Unable to finalize booking. Please try again.");
+    setProcessing(false);
+  }
+};
 
   return (
     <PageShell>

@@ -16,15 +16,63 @@ import { PageShell } from "@/components/gymbuddy-shell";
 import { Reveal } from "@/components/reveal";
 import { Button } from "@/components/ui/button";
 import { trainerBySlug } from "@/data/trainers";
+import { auth, db, incrementUserWorkoutLogged } from "@/lib/firebase";
 import { userStore } from "@/lib/user-store";
-
+import { doc, getDoc, collection, addDoc, getDocs, query, where, limit } from "firebase/firestore";
 const tierSchema = z.enum(["session", "monthly", "premium"]).catch("session");
 const searchSchema = z.object({ tier: tierSchema.default("session") });
 
 export const Route = createFileRoute("/book/$slug")({
   validateSearch: searchSchema,
-  loader: ({ params }) => {
-    const trainer = trainerBySlug(params.slug);
+  // Load trainer from Firebase
+  loader: async ({ params }) => {
+    let trainer = null;
+    try {
+      const trainersRef = collection(db, "trainers");
+      let docRef = doc(db, "trainers", params.slug);
+      let snap = await getDoc(docRef);
+      let data = snap.exists() ? snap.data() : null;
+      let trainerId = snap.exists() ? snap.id : null;
+      
+      if (!data) {
+        const q = query(trainersRef, where("slug", "==", params.slug), limit(1));
+        const qSnap = await getDocs(q);
+        if (!qSnap.empty) {
+          data = qSnap.docs[0].data();
+          trainerId = qSnap.docs[0].id;
+        }
+      }
+      
+      if (data) {
+        // Map Firestore fields to Trainer type expected by UI
+        trainer = {
+          slug: data.slug || params.slug,
+          id: trainerId,
+          name: data.name || "Unnamed Trainer",
+          place: data.city || "",
+          gym: data.gym || "",
+          specialty: data.specialization || "",
+          discipline: data.discipline || "",
+          experience: data.experience || "",
+          certification: data.certification || "",
+          style: data.style || "",
+          bio: data.about || "",
+          rating: (data.rating && data.rating.toString()) || "0",
+          image: data.imageUrl || data.profilePhotoUrl || "",
+          availability: data.availability || "Busy",
+          timings: data.timings || { morning: "", evening: "" },
+          pricing: {
+            session: data.pricing?.session || "₹999",
+            monthly: data.pricing?.monthly || "₹4,999",
+            premium: data.pricing?.premium || "₹9,999",
+          },
+          certifications: data.certifications || [],
+          reviews: data.reviews || [],
+        };
+      }
+    } catch (e) {
+      console.error("Error loading trainer from Firestore", e);
+    }
     if (!trainer) throw notFound();
     return { trainer };
   },
@@ -93,6 +141,8 @@ function BookTrainer() {
   const [slot, setSlot] = useState("Morning · 6:00 AM – 10:00 AM");
   const [processing, setProcessing] = useState(false);
   const [done, setDone] = useState(false);
+  const [phone, setPhone] = useState("");
+  const [error, setError] = useState<string | null>(null);
 
   const tierInfo = tierLabels[selectedTier];
   const priceStr = trainer.pricing[tierInfo.priceKey];
@@ -102,8 +152,37 @@ function BookTrainer() {
 
   const onSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    // Validate phone number before proceeding
+    if (!/^\d{10}$/.test(phone)) {
+      setError("Please enter a valid 10-digit mobile number.");
+      setProcessing(false);
+      return;
+    }
+    setError(null);
     setProcessing(true);
-    setTimeout(() => {
+    setTimeout(async () => {
+      const bookingData = {
+        trainerSlug: trainer.slug,
+        trainerId: trainer.id || trainer.slug,
+        trainerName: trainer.name,
+        trainerImage: trainer.image,
+        tier: tierInfo.label,
+        price: priceStr,
+        slot,
+        bookedAt: new Date().toISOString(),
+        status: "Pending",
+        clientName: auth.currentUser?.displayName || "Athlete",
+        clientEmail: auth.currentUser?.email || (auth.currentUser ? `${auth.currentUser.uid}@gymbuddy.user` : "guest@gymbuddy.in"),
+        clientId: auth.currentUser?.uid || "guest",
+        clientPhone: `+91${phone}`,
+      };
+
+      try {
+        await addDoc(collection(db, "bookings"), bookingData);
+      } catch (err) {
+        console.error("Failed to save booking to Firestore:", err);
+      }
+
       setProcessing(false);
       setDone(true);
       userStore.addBooking({
@@ -115,6 +194,13 @@ function BookTrainer() {
         slot,
         bookedAt: new Date().toISOString(),
       });
+      if (auth.currentUser) {
+        try {
+          await incrementUserWorkoutLogged(auth.currentUser.uid);
+        } catch (err) {
+          console.error("Failed to update dashboard for booking:", err);
+        }
+      }
       toast.success("Booking confirmed", {
         description: `${tierInfo.label} with ${trainer.name} · ${slot}.`,
       });
@@ -223,6 +309,11 @@ function BookTrainer() {
             </div>
 
             <form className="pay-form" onSubmit={onSubmit}>
+              {error && (
+                <div className="rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-900 mb-4">
+                  {error}
+                </div>
+              )}
               <label>
                 Preferred slot
                 <select value={slot} onChange={(e) => setSlot(e.target.value)} required>
@@ -290,9 +381,31 @@ function BookTrainer() {
               )}
               <label>
                 Phone for confirmation
-                <input required placeholder="+91 98XXXXXXXX" type="tel" />
+                <input
+                  type="tel"
+                  name="phone"
+                  placeholder="Phone Number"
+                  value={phone}
+                  required
+                  maxLength={10}
+                  onChange={(e) => {
+                    const digits = e.target.value.replace(/\D/g, "").slice(0, 10);
+                    setPhone(digits);
+                  }}
+                  onPaste={(e) => {
+                    const paste = e.clipboardData.getData("text");
+                    const digits = paste.replace(/\D/g, "").slice(0, 10);
+                    e.preventDefault();
+                    setPhone(digits);
+                  }}
+                  onKeyPress={(e) => {
+                    if (!/[0-9]/.test(e.key)) e.preventDefault();
+                    if (phone.length >= 10) e.preventDefault();
+                  }}
+                  className="w-full rounded-xl border border-white/10 bg-background px-4 py-3 text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40"
+                />
               </label>
-              <Button variant="neon" size="lg" type="submit" disabled={processing}>
+              <Button variant="neon" size="lg" type="submit" disabled={processing || phone.length !== 10}>
                 {processing
                   ? "Processing payment…"
                   : `Pay ₹${total.toLocaleString("en-IN")} & book`}

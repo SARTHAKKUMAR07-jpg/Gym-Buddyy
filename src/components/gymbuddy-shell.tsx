@@ -22,7 +22,8 @@ import {
 } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
-import { auth, getUserRoles } from "@/lib/firebase";
+import { auth, getUserRoles, logUserActivity } from "@/lib/firebase";
+import { userStore } from "@/lib/user-store";
 import { onAuthStateChanged, signOut, type User as FirebaseUser } from "firebase/auth";
 
 const links = [
@@ -30,6 +31,7 @@ const links = [
   { label: "Trainers", to: "/trainers" },
   { label: "Find Buddy", to: "/find-buddy" },
   { label: "Community", to: "/community" },
+  { label: "Events", to: "/events" },
   { label: "Contact", to: "/contact" },
 ] as const;
 
@@ -214,6 +216,18 @@ function AuthControls({ onClick }: { onClick?: () => void }) {
           variant="glass"
           size="sm"
           onClick={async () => {
+            const currentUser = auth.currentUser;
+            if (currentUser) {
+              await logUserActivity(
+                currentUser.uid,
+                currentUser.email || "",
+                currentUser.displayName || "Athlete",
+                "User Logged Out",
+                "Session ended",
+                "Success"
+              );
+            }
+            userStore.clearAll();
             await signOut(auth);
             onClick?.();
             window.location.href = "/";

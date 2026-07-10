@@ -1,13 +1,16 @@
 import { useRef, type MouseEvent } from "react";
 import gsap from "gsap";
-import { Instagram, Linkedin, MapPin, Star } from "lucide-react";
-import { ChatButton } from "@/components/chat-button";
+import { MapPin, Star } from "lucide-react";
+import { Link } from "@tanstack/react-router";
+
+
 import type { Trainer } from "@/data/trainers";
 
 export type { Trainer };
 
 export function TrainerCard({ trainer }: { trainer: Trainer }) {
-  const cardRef = useRef<HTMLElement>(null);
+
+  const cardRef = useRef<HTMLAnchorElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
   const headRef = useRef<HTMLDivElement>(null);
   const glareRef = useRef<HTMLDivElement>(null);
@@ -82,7 +85,15 @@ export function TrainerCard({ trainer }: { trainer: Trainer }) {
         : "var(--muted-foreground)";
 
   return (
-    <article ref={cardRef} onMouseMove={move} onMouseLeave={reset} className="trainer-card group">
+  <Link
+    to="/trainers/$slug"
+    params={{ slug: trainer.slug }}
+    className="trainer-card"
+    onMouseMove={move}
+    onMouseLeave={reset}
+    ref={cardRef}
+  >
+    <article className="trainer-card-content">
       <div className="trainer-visual">
         <img
           ref={imgRef}
@@ -97,11 +108,13 @@ export function TrainerCard({ trainer }: { trainer: Trainer }) {
         <span className="trainer-rating">
           <Star size={13} className="fill-primary" /> {trainer.rating}
         </span>
-        <span
-          className="trainer-availability"
-          style={{ color: availabilityColor, borderColor: availabilityColor }}
-        >
-          <i style={{ background: availabilityColor }} /> {trainer.availability}
+        <span>
+          <span
+            className="trainer-availability"
+            style={{ color: availabilityColor, borderColor: availabilityColor }}
+          >
+            <i style={{ background: availabilityColor }} /> {trainer.availability}
+          </span>
         </span>
         <div ref={headRef} className="trainer-heading">
           <p>{trainer.specialty}</p>
@@ -113,29 +126,25 @@ export function TrainerCard({ trainer }: { trainer: Trainer }) {
       </div>
       <div className="trainer-details">
         <div className="trainer-facts">
-          <span>
-            <b>{trainer.experience}</b> exp
-          </span>
-          <span>
-            <b>{trainer.certification}</b> certified
-          </span>
-          <span>
-            <b>{trainer.pricing.session}</b>/session
-          </span>
+          <span><b>{trainer.experience}</b> exp</span>
+          <span><b>{trainer.certification}</b> certified</span>
+          <span><b>{trainer.pricing.session}</b>/session</span>
         </div>
         <p>{trainer.bio}</p>
         <div className="trainer-actions">
-          <div>
-            <a href="https://instagram.com" aria-label={`${trainer.name} on Instagram`}>
-              <Instagram />
-            </a>
-            <a href="https://linkedin.com" aria-label={`${trainer.name} on LinkedIn`}>
-              <Linkedin />
-            </a>
-          </div>
-          <ChatButton to="/trainers/$slug" params={{ slug: trainer.slug }} />
+          <Link
+            to="/book/$slug"
+            params={{ slug: trainer.slug }}
+            search={{ tier: "premium" }}
+            className="trainer-book-btn"
+            onClick={e => e.stopPropagation()}
+          >
+            Book Premium
+          </Link>
         </div>
       </div>
     </article>
-  );
+  </Link>
+);
+
 }

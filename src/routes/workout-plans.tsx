@@ -154,9 +154,15 @@ function Plans() {
                 ))}
               </ul>
               <Button variant={plan.featured ? "neon" : "glass"} size="lg" asChild>
-                <Link to="/workout-plans/$slug" params={{ slug: plan.slug }}>
-                  Choose {plan.name}
-                </Link>
+                {plan.slug === "performance" ? (
+                  <Link to="/payment" search={{ plan: plan.slug }}>
+                    Choose {plan.name}
+                  </Link>
+                ) : (
+                  <Link to="/workout-plans/$slug" params={{ slug: plan.slug }}>
+                    Choose {plan.name}
+                  </Link>
+                )}
               </Button>
             </article>
           ))}
@@ -247,7 +253,7 @@ function Plans() {
           <div>
             <p className="eyebrow">
               <Users size={14} />
-              Join 22,400 Indian athletes
+              Join our community
             </p>
             <h2>Pick a program. Start this week.</h2>
             <p>

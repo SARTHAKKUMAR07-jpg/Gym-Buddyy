@@ -1,5 +1,5 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { Trophy, Star, TrendingUp, Users } from "lucide-react";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { Trophy, Star } from "lucide-react";
 import { PageShell } from "@/components/gymbuddy-shell";
 import { Reveal } from "@/components/reveal";
 import { Button } from "@/components/ui/button";

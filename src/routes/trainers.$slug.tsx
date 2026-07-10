@@ -14,13 +14,65 @@ import {
 import { PageShell } from "@/components/gymbuddy-shell";
 import { Reveal } from "@/components/reveal";
 import { Button } from "@/components/ui/button";
-import { trainerBySlug, trainers } from "@/data/trainers";
+import { db } from "@/lib/firebase";
+import { collection, doc, getDoc, getDocs, limit, query, where } from "firebase/firestore";
 
 export const Route = createFileRoute("/trainers/$slug")({
-  loader: ({ params }) => {
-    const trainer = trainerBySlug(params.slug);
-    if (!trainer) throw notFound();
-    return { trainer };
+  loader: async ({ params }) => {
+    try {
+      const docRef = doc(db, "trainers", params.slug);
+      const snap = await getDoc(docRef);
+      if (!snap.exists() || !snap.data().published) {
+        throw notFound();
+      }
+      const data = snap.data();
+      const trainer = {
+        slug: params.slug,
+        name: data.name || "Unnamed Trainer",
+        place: data.city || "",
+        gym: data.gym || "",
+        specialty: data.specialization || "",
+        discipline: data.discipline || "",
+        experience: data.experience || "",
+        certification: data.certification || "",
+        style: data.style || "",
+        bio: data.about || "",
+        rating: (data.rating && data.rating.toString()) || "0",
+        image: data.imageUrl || data.profilePhotoUrl || "",
+        availability: data.availability || "Busy",
+        timings: data.timings || { morning: "", evening: "" },
+        pricing: data.pricing || { session: "₹999", monthly: "₹4,999", premium: "₹9,999" },
+        certifications: data.certifications || [],
+        achievements: data.achievements || [],
+        reviews: data.reviews || [],
+      };
+
+      // Fetch other trainers for recommendation
+      const otherQuery = query(
+        collection(db, "trainers"),
+        where("published", "==", true),
+        limit(4)
+      );
+      const otherSnap = await getDocs(otherQuery);
+      const otherTrainers = otherSnap.docs
+        .filter((d) => d.id !== params.slug)
+        .slice(0, 3)
+        .map((d) => {
+          const oData = d.data();
+          return {
+            slug: d.id,
+            name: oData.name,
+            specialty: oData.specialization,
+            place: oData.city,
+            image: oData.imageUrl || oData.profilePhotoUrl || "",
+          };
+        });
+
+      return { trainer, otherTrainers };
+    } catch (e) {
+      console.error("Error loading trainer details:", e);
+      throw notFound();
+    }
   },
   head: ({ loaderData }) => ({
     meta: [
@@ -65,8 +117,7 @@ export const Route = createFileRoute("/trainers/$slug")({
 });
 
 function TrainerDetail() {
-  const { trainer } = Route.useLoaderData();
-  const otherTrainers = trainers.filter((t) => t.slug !== trainer.slug).slice(0, 3);
+  const { trainer, otherTrainers } = Route.useLoaderData();
   const [submitting, setSubmitting] = useState(false);
 
   const sendMessage = () => {

@@ -6,6 +6,7 @@ import { PageShell } from "@/components/gymbuddy-shell";
 import { Reveal } from "@/components/reveal";
 import { Button } from "@/components/ui/button";
 import { buddyBySlug } from "@/data/trainers";
+import { auth, logUserActivity } from "@/lib/firebase";
 
 export const Route = createFileRoute("/find-buddy/$slug")({
   loader: ({ params }) => {
@@ -57,9 +58,22 @@ function BuddyDetail() {
   const sendRequest = () => {
     if (sent) return;
     setLoading(true);
-    setTimeout(() => {
+    setTimeout(async () => {
       setLoading(false);
       setSent(true);
+
+      const user = auth.currentUser;
+      if (user) {
+        await logUserActivity(
+          user.uid,
+          user.email || "",
+          user.displayName || "Athlete",
+          "Sent Buddy Request",
+          `Requested connection with ${buddy.name}`,
+          "Pending"
+        );
+      }
+
       toast.success(`Request sent to ${buddy.name}`, {
         description: "You'll hear back within 24 hours.",
       });

@@ -12,10 +12,14 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as WorkoutPlansRouteImport } from './routes/workout-plans'
 import { Route as WorkoutGuidesRouteImport } from './routes/workout-guides'
 import { Route as TrainersRouteImport } from './routes/trainers'
+import { Route as TrainerRouteImport } from './routes/trainer'
 import { Route as SuccessStoriesRouteImport } from './routes/success-stories'
 import { Route as SitemapDotxmlRouteImport } from './routes/sitemap[.]xml'
+import { Route as PaymentSuccessRouteImport } from './routes/payment-success'
+import { Route as PaymentRouteImport } from './routes/payment'
 import { Route as FitnessBlogRouteImport } from './routes/fitness-blog'
 import { Route as FindBuddyRouteImport } from './routes/find-buddy'
+import { Route as EventsRouteImport } from './routes/events'
 import { Route as DietNutritionRouteImport } from './routes/diet-nutrition'
 import { Route as ContactRouteImport } from './routes/contact'
 import { Route as CommunityChallengesRouteImport } from './routes/community-challenges'
@@ -26,14 +30,20 @@ import { Route as AuthenticatedRouteRouteImport } from './routes/_authenticated/
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as WorkoutPlansSlugRouteImport } from './routes/workout-plans.$slug'
 import { Route as TrainersSlugRouteImport } from './routes/trainers.$slug'
+import { Route as TrainerSettingsRouteImport } from './routes/trainer/settings'
+import { Route as TrainerProfileRouteImport } from './routes/trainer/profile'
+import { Route as TrainerLoginRouteImport } from './routes/trainer/login'
+import { Route as TrainerDashboardRouteImport } from './routes/trainer/dashboard'
+import { Route as TrainerBookingsRouteImport } from './routes/trainer/bookings'
 import { Route as FindBuddySlugRouteImport } from './routes/find-buddy.$slug'
 import { Route as EventsIdRouteImport } from './routes/events.$id'
 import { Route as CrewsCityRouteImport } from './routes/crews.$city'
 import { Route as CheckoutPlanRouteImport } from './routes/checkout.$plan'
 import { Route as ChatSlugRouteImport } from './routes/chat.$slug'
-import { Route as ChallengeSlugRouteImport } from './routes/challenge.$slug'
+import { Route as ChallengeSlugRouteImport } from './routes/challenge/$slug'
 import { Route as BookSlugRouteImport } from './routes/book.$slug'
 import { Route as AuthenticatedDashboardRouteImport } from './routes/_authenticated/dashboard'
+import { Route as BookingSuccessBookingIdRouteImport } from './routes/booking/success.$bookingId'
 
 const WorkoutPlansRoute = WorkoutPlansRouteImport.update({
   id: '/workout-plans',
@@ -50,6 +60,11 @@ const TrainersRoute = TrainersRouteImport.update({
   path: '/trainers',
   getParentRoute: () => rootRouteImport,
 } as any)
+const TrainerRoute = TrainerRouteImport.update({
+  id: '/trainer',
+  path: '/trainer',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SuccessStoriesRoute = SuccessStoriesRouteImport.update({
   id: '/success-stories',
   path: '/success-stories',
@@ -60,6 +75,16 @@ const SitemapDotxmlRoute = SitemapDotxmlRouteImport.update({
   path: '/sitemap.xml',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PaymentSuccessRoute = PaymentSuccessRouteImport.update({
+  id: '/payment-success',
+  path: '/payment-success',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PaymentRoute = PaymentRouteImport.update({
+  id: '/payment',
+  path: '/payment',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const FitnessBlogRoute = FitnessBlogRouteImport.update({
   id: '/fitness-blog',
   path: '/fitness-blog',
@@ -68,6 +93,11 @@ const FitnessBlogRoute = FitnessBlogRouteImport.update({
 const FindBuddyRoute = FindBuddyRouteImport.update({
   id: '/find-buddy',
   path: '/find-buddy',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const EventsRoute = EventsRouteImport.update({
+  id: '/events',
+  path: '/events',
   getParentRoute: () => rootRouteImport,
 } as any)
 const DietNutritionRoute = DietNutritionRouteImport.update({
@@ -119,15 +149,40 @@ const TrainersSlugRoute = TrainersSlugRouteImport.update({
   path: '/$slug',
   getParentRoute: () => TrainersRoute,
 } as any)
+const TrainerSettingsRoute = TrainerSettingsRouteImport.update({
+  id: '/settings',
+  path: '/settings',
+  getParentRoute: () => TrainerRoute,
+} as any)
+const TrainerProfileRoute = TrainerProfileRouteImport.update({
+  id: '/profile',
+  path: '/profile',
+  getParentRoute: () => TrainerRoute,
+} as any)
+const TrainerLoginRoute = TrainerLoginRouteImport.update({
+  id: '/login',
+  path: '/login',
+  getParentRoute: () => TrainerRoute,
+} as any)
+const TrainerDashboardRoute = TrainerDashboardRouteImport.update({
+  id: '/dashboard',
+  path: '/dashboard',
+  getParentRoute: () => TrainerRoute,
+} as any)
+const TrainerBookingsRoute = TrainerBookingsRouteImport.update({
+  id: '/bookings',
+  path: '/bookings',
+  getParentRoute: () => TrainerRoute,
+} as any)
 const FindBuddySlugRoute = FindBuddySlugRouteImport.update({
   id: '/$slug',
   path: '/$slug',
   getParentRoute: () => FindBuddyRoute,
 } as any)
 const EventsIdRoute = EventsIdRouteImport.update({
-  id: '/events/$id',
-  path: '/events/$id',
-  getParentRoute: () => rootRouteImport,
+  id: '/$id',
+  path: '/$id',
+  getParentRoute: () => EventsRoute,
 } as any)
 const CrewsCityRoute = CrewsCityRouteImport.update({
   id: '/crews/$city',
@@ -159,6 +214,11 @@ const AuthenticatedDashboardRoute = AuthenticatedDashboardRouteImport.update({
   path: '/dashboard',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const BookingSuccessBookingIdRoute = BookingSuccessBookingIdRouteImport.update({
+  id: '/booking/success/$bookingId',
+  path: '/booking/success/$bookingId',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -168,10 +228,14 @@ export interface FileRoutesByFullPath {
   '/community-challenges': typeof CommunityChallengesRoute
   '/contact': typeof ContactRoute
   '/diet-nutrition': typeof DietNutritionRoute
+  '/events': typeof EventsRouteWithChildren
   '/find-buddy': typeof FindBuddyRouteWithChildren
   '/fitness-blog': typeof FitnessBlogRoute
+  '/payment': typeof PaymentRoute
+  '/payment-success': typeof PaymentSuccessRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/success-stories': typeof SuccessStoriesRoute
+  '/trainer': typeof TrainerRouteWithChildren
   '/trainers': typeof TrainersRouteWithChildren
   '/workout-guides': typeof WorkoutGuidesRoute
   '/workout-plans': typeof WorkoutPlansRouteWithChildren
@@ -183,8 +247,14 @@ export interface FileRoutesByFullPath {
   '/crews/$city': typeof CrewsCityRoute
   '/events/$id': typeof EventsIdRoute
   '/find-buddy/$slug': typeof FindBuddySlugRoute
+  '/trainer/bookings': typeof TrainerBookingsRoute
+  '/trainer/dashboard': typeof TrainerDashboardRoute
+  '/trainer/login': typeof TrainerLoginRoute
+  '/trainer/profile': typeof TrainerProfileRoute
+  '/trainer/settings': typeof TrainerSettingsRoute
   '/trainers/$slug': typeof TrainersSlugRoute
   '/workout-plans/$slug': typeof WorkoutPlansSlugRoute
+  '/booking/success/$bookingId': typeof BookingSuccessBookingIdRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -194,10 +264,14 @@ export interface FileRoutesByTo {
   '/community-challenges': typeof CommunityChallengesRoute
   '/contact': typeof ContactRoute
   '/diet-nutrition': typeof DietNutritionRoute
+  '/events': typeof EventsRouteWithChildren
   '/find-buddy': typeof FindBuddyRouteWithChildren
   '/fitness-blog': typeof FitnessBlogRoute
+  '/payment': typeof PaymentRoute
+  '/payment-success': typeof PaymentSuccessRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/success-stories': typeof SuccessStoriesRoute
+  '/trainer': typeof TrainerRouteWithChildren
   '/trainers': typeof TrainersRouteWithChildren
   '/workout-guides': typeof WorkoutGuidesRoute
   '/workout-plans': typeof WorkoutPlansRouteWithChildren
@@ -209,8 +283,14 @@ export interface FileRoutesByTo {
   '/crews/$city': typeof CrewsCityRoute
   '/events/$id': typeof EventsIdRoute
   '/find-buddy/$slug': typeof FindBuddySlugRoute
+  '/trainer/bookings': typeof TrainerBookingsRoute
+  '/trainer/dashboard': typeof TrainerDashboardRoute
+  '/trainer/login': typeof TrainerLoginRoute
+  '/trainer/profile': typeof TrainerProfileRoute
+  '/trainer/settings': typeof TrainerSettingsRoute
   '/trainers/$slug': typeof TrainersSlugRoute
   '/workout-plans/$slug': typeof WorkoutPlansSlugRoute
+  '/booking/success/$bookingId': typeof BookingSuccessBookingIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -222,10 +302,14 @@ export interface FileRoutesById {
   '/community-challenges': typeof CommunityChallengesRoute
   '/contact': typeof ContactRoute
   '/diet-nutrition': typeof DietNutritionRoute
+  '/events': typeof EventsRouteWithChildren
   '/find-buddy': typeof FindBuddyRouteWithChildren
   '/fitness-blog': typeof FitnessBlogRoute
+  '/payment': typeof PaymentRoute
+  '/payment-success': typeof PaymentSuccessRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/success-stories': typeof SuccessStoriesRoute
+  '/trainer': typeof TrainerRouteWithChildren
   '/trainers': typeof TrainersRouteWithChildren
   '/workout-guides': typeof WorkoutGuidesRoute
   '/workout-plans': typeof WorkoutPlansRouteWithChildren
@@ -237,8 +321,14 @@ export interface FileRoutesById {
   '/crews/$city': typeof CrewsCityRoute
   '/events/$id': typeof EventsIdRoute
   '/find-buddy/$slug': typeof FindBuddySlugRoute
+  '/trainer/bookings': typeof TrainerBookingsRoute
+  '/trainer/dashboard': typeof TrainerDashboardRoute
+  '/trainer/login': typeof TrainerLoginRoute
+  '/trainer/profile': typeof TrainerProfileRoute
+  '/trainer/settings': typeof TrainerSettingsRoute
   '/trainers/$slug': typeof TrainersSlugRoute
   '/workout-plans/$slug': typeof WorkoutPlansSlugRoute
+  '/booking/success/$bookingId': typeof BookingSuccessBookingIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -250,10 +340,14 @@ export interface FileRouteTypes {
     | '/community-challenges'
     | '/contact'
     | '/diet-nutrition'
+    | '/events'
     | '/find-buddy'
     | '/fitness-blog'
+    | '/payment'
+    | '/payment-success'
     | '/sitemap.xml'
     | '/success-stories'
+    | '/trainer'
     | '/trainers'
     | '/workout-guides'
     | '/workout-plans'
@@ -265,8 +359,14 @@ export interface FileRouteTypes {
     | '/crews/$city'
     | '/events/$id'
     | '/find-buddy/$slug'
+    | '/trainer/bookings'
+    | '/trainer/dashboard'
+    | '/trainer/login'
+    | '/trainer/profile'
+    | '/trainer/settings'
     | '/trainers/$slug'
     | '/workout-plans/$slug'
+    | '/booking/success/$bookingId'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -276,10 +376,14 @@ export interface FileRouteTypes {
     | '/community-challenges'
     | '/contact'
     | '/diet-nutrition'
+    | '/events'
     | '/find-buddy'
     | '/fitness-blog'
+    | '/payment'
+    | '/payment-success'
     | '/sitemap.xml'
     | '/success-stories'
+    | '/trainer'
     | '/trainers'
     | '/workout-guides'
     | '/workout-plans'
@@ -291,8 +395,14 @@ export interface FileRouteTypes {
     | '/crews/$city'
     | '/events/$id'
     | '/find-buddy/$slug'
+    | '/trainer/bookings'
+    | '/trainer/dashboard'
+    | '/trainer/login'
+    | '/trainer/profile'
+    | '/trainer/settings'
     | '/trainers/$slug'
     | '/workout-plans/$slug'
+    | '/booking/success/$bookingId'
   id:
     | '__root__'
     | '/'
@@ -303,10 +413,14 @@ export interface FileRouteTypes {
     | '/community-challenges'
     | '/contact'
     | '/diet-nutrition'
+    | '/events'
     | '/find-buddy'
     | '/fitness-blog'
+    | '/payment'
+    | '/payment-success'
     | '/sitemap.xml'
     | '/success-stories'
+    | '/trainer'
     | '/trainers'
     | '/workout-guides'
     | '/workout-plans'
@@ -318,8 +432,14 @@ export interface FileRouteTypes {
     | '/crews/$city'
     | '/events/$id'
     | '/find-buddy/$slug'
+    | '/trainer/bookings'
+    | '/trainer/dashboard'
+    | '/trainer/login'
+    | '/trainer/profile'
+    | '/trainer/settings'
     | '/trainers/$slug'
     | '/workout-plans/$slug'
+    | '/booking/success/$bookingId'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -331,10 +451,14 @@ export interface RootRouteChildren {
   CommunityChallengesRoute: typeof CommunityChallengesRoute
   ContactRoute: typeof ContactRoute
   DietNutritionRoute: typeof DietNutritionRoute
+  EventsRoute: typeof EventsRouteWithChildren
   FindBuddyRoute: typeof FindBuddyRouteWithChildren
   FitnessBlogRoute: typeof FitnessBlogRoute
+  PaymentRoute: typeof PaymentRoute
+  PaymentSuccessRoute: typeof PaymentSuccessRoute
   SitemapDotxmlRoute: typeof SitemapDotxmlRoute
   SuccessStoriesRoute: typeof SuccessStoriesRoute
+  TrainerRoute: typeof TrainerRouteWithChildren
   TrainersRoute: typeof TrainersRouteWithChildren
   WorkoutGuidesRoute: typeof WorkoutGuidesRoute
   WorkoutPlansRoute: typeof WorkoutPlansRouteWithChildren
@@ -343,7 +467,7 @@ export interface RootRouteChildren {
   ChatSlugRoute: typeof ChatSlugRoute
   CheckoutPlanRoute: typeof CheckoutPlanRoute
   CrewsCityRoute: typeof CrewsCityRoute
-  EventsIdRoute: typeof EventsIdRoute
+  BookingSuccessBookingIdRoute: typeof BookingSuccessBookingIdRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -369,6 +493,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof TrainersRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/trainer': {
+      id: '/trainer'
+      path: '/trainer'
+      fullPath: '/trainer'
+      preLoaderRoute: typeof TrainerRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/success-stories': {
       id: '/success-stories'
       path: '/success-stories'
@@ -383,6 +514,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SitemapDotxmlRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/payment-success': {
+      id: '/payment-success'
+      path: '/payment-success'
+      fullPath: '/payment-success'
+      preLoaderRoute: typeof PaymentSuccessRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/payment': {
+      id: '/payment'
+      path: '/payment'
+      fullPath: '/payment'
+      preLoaderRoute: typeof PaymentRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/fitness-blog': {
       id: '/fitness-blog'
       path: '/fitness-blog'
@@ -395,6 +540,13 @@ declare module '@tanstack/react-router' {
       path: '/find-buddy'
       fullPath: '/find-buddy'
       preLoaderRoute: typeof FindBuddyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/events': {
+      id: '/events'
+      path: '/events'
+      fullPath: '/events'
+      preLoaderRoute: typeof EventsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/diet-nutrition': {
@@ -467,6 +619,41 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof TrainersSlugRouteImport
       parentRoute: typeof TrainersRoute
     }
+    '/trainer/settings': {
+      id: '/trainer/settings'
+      path: '/settings'
+      fullPath: '/trainer/settings'
+      preLoaderRoute: typeof TrainerSettingsRouteImport
+      parentRoute: typeof TrainerRoute
+    }
+    '/trainer/profile': {
+      id: '/trainer/profile'
+      path: '/profile'
+      fullPath: '/trainer/profile'
+      preLoaderRoute: typeof TrainerProfileRouteImport
+      parentRoute: typeof TrainerRoute
+    }
+    '/trainer/login': {
+      id: '/trainer/login'
+      path: '/login'
+      fullPath: '/trainer/login'
+      preLoaderRoute: typeof TrainerLoginRouteImport
+      parentRoute: typeof TrainerRoute
+    }
+    '/trainer/dashboard': {
+      id: '/trainer/dashboard'
+      path: '/dashboard'
+      fullPath: '/trainer/dashboard'
+      preLoaderRoute: typeof TrainerDashboardRouteImport
+      parentRoute: typeof TrainerRoute
+    }
+    '/trainer/bookings': {
+      id: '/trainer/bookings'
+      path: '/bookings'
+      fullPath: '/trainer/bookings'
+      preLoaderRoute: typeof TrainerBookingsRouteImport
+      parentRoute: typeof TrainerRoute
+    }
     '/find-buddy/$slug': {
       id: '/find-buddy/$slug'
       path: '/$slug'
@@ -476,10 +663,10 @@ declare module '@tanstack/react-router' {
     }
     '/events/$id': {
       id: '/events/$id'
-      path: '/events/$id'
+      path: '/$id'
       fullPath: '/events/$id'
       preLoaderRoute: typeof EventsIdRouteImport
-      parentRoute: typeof rootRouteImport
+      parentRoute: typeof EventsRoute
     }
     '/crews/$city': {
       id: '/crews/$city'
@@ -523,6 +710,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedDashboardRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/booking/success/$bookingId': {
+      id: '/booking/success/$bookingId'
+      path: '/booking/success/$bookingId'
+      fullPath: '/booking/success/$bookingId'
+      preLoaderRoute: typeof BookingSuccessBookingIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -537,6 +731,17 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
 const AuthenticatedRouteRouteWithChildren =
   AuthenticatedRouteRoute._addFileChildren(AuthenticatedRouteRouteChildren)
 
+interface EventsRouteChildren {
+  EventsIdRoute: typeof EventsIdRoute
+}
+
+const EventsRouteChildren: EventsRouteChildren = {
+  EventsIdRoute: EventsIdRoute,
+}
+
+const EventsRouteWithChildren =
+  EventsRoute._addFileChildren(EventsRouteChildren)
+
 interface FindBuddyRouteChildren {
   FindBuddySlugRoute: typeof FindBuddySlugRoute
 }
@@ -548,6 +753,25 @@ const FindBuddyRouteChildren: FindBuddyRouteChildren = {
 const FindBuddyRouteWithChildren = FindBuddyRoute._addFileChildren(
   FindBuddyRouteChildren,
 )
+
+interface TrainerRouteChildren {
+  TrainerBookingsRoute: typeof TrainerBookingsRoute
+  TrainerDashboardRoute: typeof TrainerDashboardRoute
+  TrainerLoginRoute: typeof TrainerLoginRoute
+  TrainerProfileRoute: typeof TrainerProfileRoute
+  TrainerSettingsRoute: typeof TrainerSettingsRoute
+}
+
+const TrainerRouteChildren: TrainerRouteChildren = {
+  TrainerBookingsRoute: TrainerBookingsRoute,
+  TrainerDashboardRoute: TrainerDashboardRoute,
+  TrainerLoginRoute: TrainerLoginRoute,
+  TrainerProfileRoute: TrainerProfileRoute,
+  TrainerSettingsRoute: TrainerSettingsRoute,
+}
+
+const TrainerRouteWithChildren =
+  TrainerRoute._addFileChildren(TrainerRouteChildren)
 
 interface TrainersRouteChildren {
   TrainersSlugRoute: typeof TrainersSlugRoute
@@ -582,10 +806,14 @@ const rootRouteChildren: RootRouteChildren = {
   CommunityChallengesRoute: CommunityChallengesRoute,
   ContactRoute: ContactRoute,
   DietNutritionRoute: DietNutritionRoute,
+  EventsRoute: EventsRouteWithChildren,
   FindBuddyRoute: FindBuddyRouteWithChildren,
   FitnessBlogRoute: FitnessBlogRoute,
+  PaymentRoute: PaymentRoute,
+  PaymentSuccessRoute: PaymentSuccessRoute,
   SitemapDotxmlRoute: SitemapDotxmlRoute,
   SuccessStoriesRoute: SuccessStoriesRoute,
+  TrainerRoute: TrainerRouteWithChildren,
   TrainersRoute: TrainersRouteWithChildren,
   WorkoutGuidesRoute: WorkoutGuidesRoute,
   WorkoutPlansRoute: WorkoutPlansRouteWithChildren,
@@ -594,7 +822,7 @@ const rootRouteChildren: RootRouteChildren = {
   ChatSlugRoute: ChatSlugRoute,
   CheckoutPlanRoute: CheckoutPlanRoute,
   CrewsCityRoute: CrewsCityRoute,
-  EventsIdRoute: EventsIdRoute,
+  BookingSuccessBookingIdRoute: BookingSuccessBookingIdRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

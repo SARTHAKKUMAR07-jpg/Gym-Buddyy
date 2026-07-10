@@ -9,7 +9,11 @@ import {
   upsertUserRole,
   getCurrentUser,
   logUserActivity,
+  ensureUserProfile,
+  initializeUserAccount,
+  syncUserDocument,
 } from "@/lib/firebase";
+import { userStore } from "@/lib/user-store";
 import {
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
@@ -19,7 +23,7 @@ import {
 } from "firebase/auth";
 import { toast } from "sonner";
 
-export const Route = createFileRoute("/auth")({
+export const Route = (createFileRoute as any)("/auth")({
   head: () => ({
     meta: [
       { title: "Sign in or create your account — GymBuddy" },
@@ -68,7 +72,7 @@ function AuthPage() {
       if (mode === "signup") {
         const userCredential = await createUserWithEmailAndPassword(auth, email, password);
         const user = userCredential.user;
-        await logUserActivity(user.uid, user.email || "", "Signup");
+        userStore.clearAll();
 
         await firebaseUpdateProfile(user, {
           displayName: name || email.split("@")[0],
@@ -77,10 +81,25 @@ function AuthPage() {
         try {
           await updateProfile(user.uid, {
             display_name: name || email.split("@")[0],
+            email: user.email || "",
             avatar_url: null,
+            city: null,
+            bio: null,
             created_at: new Date().toISOString(),
             updated_at: new Date().toISOString(),
           });
+          await initializeUserAccount(user.uid);
+          await syncUserDocument(user, "Email", name || email.split("@")[0]);
+          
+          // Log Registration
+          await logUserActivity(
+            user.uid,
+            user.email || "",
+            name || email.split("@")[0],
+            "User Registered",
+            "Account creation via email",
+            "Success"
+          );
         } catch (profError) {
           console.error("Failed to create user profile in DB:", profError);
         }
@@ -97,7 +116,26 @@ function AuthPage() {
       } else {
         const userCredential = await signInWithEmailAndPassword(auth, email, password);
         const user = userCredential.user;
-        await logUserActivity(user.uid, user.email || "", "Login");
+        userStore.clearAll();
+
+        // Ensure profile exists on login
+        try {
+          await ensureUserProfile(user);
+          await initializeUserAccount(user.uid);
+          await syncUserDocument(user, "Email");
+          
+          // Log Login
+          await logUserActivity(
+            user.uid,
+            user.email || "",
+            user.displayName || user.email?.split("@")[0] || "Athlete",
+            "User Logged In",
+            "Authentication via email",
+            "Success"
+          );
+        } catch (profError) {
+          console.error("Failed to ensure user profile on login:", profError);
+        }
 
         const role = user.email === "admin@gymbuddy.com" ? "admin" : "user";
         try {
@@ -122,13 +160,28 @@ function AuthPage() {
       const provider = new GoogleAuthProvider();
       const userCredential = await signInWithPopup(auth, provider);
       const user = userCredential.user;
+      userStore.clearAll();
 
       try {
+        // Ensure profile exists and update with latest Google auth data
+        await ensureUserProfile(user);
+        await initializeUserAccount(user.uid);
+        await syncUserDocument(user, "Google");
+        // Then update with any new data from this login
         await updateProfile(user.uid, {
-          display_name: user.displayName || user.email?.split("@")[0] || "Athlete",
           avatar_url: user.photoURL || null,
           updated_at: new Date().toISOString(),
         });
+        
+        // Log Login
+        await logUserActivity(
+          user.uid,
+          user.email || "",
+          user.displayName || "Athlete",
+          "User Logged In",
+          "Authentication via Google",
+          "Success"
+        );
       } catch (profError) {
         console.error("Failed to update user profile in DB:", profError);
       }

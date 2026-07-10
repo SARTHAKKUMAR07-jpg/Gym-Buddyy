@@ -5,14 +5,15 @@ import { PageShell } from "@/components/gymbuddy-shell";
 import { Button } from "@/components/ui/button";
 import { buddyBySlug } from "@/data/trainers";
 import { userStore } from "@/lib/user-store";
+import { auth, getCurrentUser, addBuddyToFirestore, acceptBuddyInFirestore, logUserActivity } from "@/lib/firebase";
 
-export const Route = createFileRoute("/chat/$slug")({
-  loader: ({ params }) => {
+export const Route = (createFileRoute as any)("/chat/$slug")({
+  loader: ({ params }: { params: any }) => {
     const buddy = buddyBySlug(params.slug);
     if (!buddy) throw notFound();
     return { buddy };
   },
-  head: ({ loaderData }) => ({
+  head: ({ loaderData }: { loaderData: any }) => ({
     meta: [{ title: `Chat with ${loaderData?.buddy.name} — GymBuddy` }],
   }),
   notFoundComponent: () => (
@@ -27,7 +28,7 @@ export const Route = createFileRoute("/chat/$slug")({
       </section>
     </PageShell>
   ),
-  errorComponent: ({ reset }) => (
+  errorComponent: ({ reset }: { reset: () => void }) => (
     <PageShell>
       <section className="section-shell" style={{ paddingTop: "10rem", textAlign: "center" }}>
         <h1 className="subpage-title">
@@ -55,16 +56,13 @@ function getGymReply(text: string): string {
   if (t.includes("partner") || t.includes("buddy") || t.includes("join") || t.includes("workout partner")) {
     return "I'd be happy to join. Which gym do you go to?";
   }
-  if (t.includes("hello") || t.includes("hey") || t.includes("hi")) {
-    return "Hey! Ready to hit a workout?";
-  }
   if (t.includes("chest") || t.includes("bench") || t.includes("push")) {
     return "Nice! Hitting chest sounds solid, let's load up the bench.";
   }
   if (t.includes("deadlift") || t.includes("pull") || t.includes("back")) {
     return "Deadlifts are on the menu! Let's get some heavy pulls in.";
   }
-  return "Let's do it 💪 I'm down for a solid session. Let me know when you head out!";
+  return "Sure, let's plan that.";
 }
 
 function ChatPage() {
@@ -88,6 +86,31 @@ function ChatPage() {
 
   useEffect(() => {
     // Ensure buddy is in store and accepted (so chat is "active")
+    const syncBuddy = async () => {
+      const user = auth.currentUser || (await getCurrentUser());
+      if (user) {
+        await addBuddyToFirestore(user.uid, {
+          slug: buddy.slug,
+          name: buddy.name,
+          city: buddy.city,
+          goal: buddy.goal,
+          status: "accepted",
+        });
+        await acceptBuddyInFirestore(user.uid, buddy.slug);
+
+        // Log Accepted Buddy Request
+        await logUserActivity(
+          user.uid,
+          user.email || "",
+          user.displayName || "Athlete",
+          "Accepted Buddy Request",
+          `Connected with ${buddy.name}`,
+          "Success"
+        );
+      }
+    };
+    syncBuddy();
+
     if (!userStore.getBuddies().some((b) => b.slug === buddy.slug)) {
       userStore.addBuddy({
         slug: buddy.slug,
@@ -110,19 +133,24 @@ function ChatPage() {
     const text = draft.trim();
     if (!text) return;
     const at = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    // Add user's message
     setMsgs((m) => [...m, { id: Date.now(), from: "me", text, at }]);
     setDraft("");
-    setTimeout(() => {
-      setMsgs((m) => [
-        ...m,
-        {
-          id: Date.now() + 1,
-          from: "them",
-          text: getGymReply(text),
-          at,
-        },
-      ]);
-    }, 900);
+    // Determine if the user asked a question (contains a question mark)
+    const isQuestion = text.includes("?");
+    if (isQuestion) {
+      setTimeout(() => {
+        setMsgs((m) => [
+          ...m,
+          {
+            id: Date.now() + 1,
+            from: "them",
+            text: getGymReply(text),
+            at,
+          },
+        ]);
+      }, 900);
+    }
   };
 
   return (
